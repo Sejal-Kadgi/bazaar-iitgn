@@ -10,7 +10,7 @@ router = APIRouter(prefix="/notifications", tags=["Notifications"])
 def get_notifications(user_email: str, user: dict = Depends(current_user)):
     user_email = require_self(user_email, user)
     data = list(
-        notifications.find({"user_email": user_email}).sort("created_at", -1)
+        notifications.find({"user_email": user_email}).sort("created_at", -1).limit(50)
     )
 
     for item in data:

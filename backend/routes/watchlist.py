@@ -17,18 +17,8 @@ def add_to_watchlist(data: WatchlistSchema, user: dict = Depends(current_user)):
     if not listings.find_one({"_id": parse_id(data.listing_id, "listing ID")}):
         raise HTTPException(status_code=404, detail="Listing not found")
 
-    existing = watchlist.find_one({
-        "user_email": user["email"],
-        "listing_id": str(data.listing_id)
-    })
-
-    if existing:
-        return {"message": "Already in watchlist"}
-
-    watchlist.insert_one({
-        "user_email": user["email"],
-        "listing_id": str(data.listing_id)
-    })
+    entry = {"user_email": user["email"], "listing_id": data.listing_id}
+    watchlist.update_one(entry, {"$setOnInsert": entry}, upsert=True)
 
     return {"message": "Added to watchlist"}
 
