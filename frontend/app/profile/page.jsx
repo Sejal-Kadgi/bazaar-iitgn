@@ -21,7 +21,10 @@ import {
   CheckCircle2,
   X,
 } from "lucide-react";
-import { API_BASE } from "@/lib/config";
+import { signOut } from "firebase/auth";
+import { apiFetch, clearSession } from "@/lib/api";
+import { auth } from "@/lib/firebase";
+import PasswordForm from "@/components/PasswordForm";
 
 export default function ProfilePage() {
   const [userEmail, setUserEmail] = useState("");
@@ -32,6 +35,7 @@ export default function ProfilePage() {
     phone: "",
     hostel: "",
     verified: false,
+    has_password: false,
   });
 
   const [stats, setStats] = useState({
@@ -50,6 +54,7 @@ export default function ProfilePage() {
   // NEW: Edit profile modal state
   const [isEditOpen, setIsEditOpen] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+  const [isPasswordOpen, setIsPasswordOpen] = useState(false);
 
   // NEW: Edit form state
   const [editForm, setEditForm] = useState({
@@ -72,7 +77,7 @@ export default function ProfilePage() {
 
   const fetchProfileData = async (email) => {
     try {
-      const res = await fetch(`${API_BASE}/user/profile/${email}`);
+      const res = await apiFetch(`/user/profile/${encodeURIComponent(email)}`);
       if (!res.ok) return;
 
       const data = await res.json();
@@ -85,6 +90,7 @@ export default function ProfilePage() {
         phone: data.phone || "",
         hostel: data.hostel || "",
         verified: data.verified || false,
+        has_password: data.has_password || false,
       });
 
       setStats({
@@ -133,13 +139,12 @@ export default function ProfilePage() {
     setIsSaving(true);
 
     try {
-      const res = await fetch(`${API_BASE}/user/update-profile`, {
+      const res = await apiFetch(`/user/update-profile`, {
         method: "PUT",
         headers: {
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
-          email: userEmail,
           full_name: editForm.full_name,
           phone: editForm.phone,
           hostel: editForm.hostel,
@@ -172,10 +177,9 @@ export default function ProfilePage() {
     setIsSaving(false);
   };
 
-  const handleLogout = () => {
-    localStorage.removeItem("userEmail");
-    localStorage.removeItem("userRole");
-    alert("Logged out successfully");
+  const handleLogout = async () => {
+    await signOut(auth).catch(() => {});
+    clearSession();
     window.location.href = "/login";
   };
 
@@ -488,8 +492,11 @@ export default function ProfilePage() {
             <h2 className="text-2xl font-bold text-slate-900 mb-5">Account Actions</h2>
 
             <div className="space-y-4">
-              <button className="w-full bg-slate-100 hover:bg-slate-200 text-slate-800 py-3 rounded-2xl font-medium transition">
-                Change Password
+              <button
+                onClick={() => setIsPasswordOpen(true)}
+                className="w-full bg-slate-100 hover:bg-slate-200 text-slate-800 py-3 rounded-2xl font-medium transition"
+              >
+                {profileData.has_password ? "Change Password" : "Set Password"}
               </button>
 
               <button className="w-full bg-slate-100 hover:bg-slate-200 text-slate-800 py-3 rounded-2xl font-medium transition">
@@ -507,6 +514,30 @@ export default function ProfilePage() {
           </div>
         </div>
       </main>
+
+      {isPasswordOpen && (
+        <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center px-4">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="password-title"
+            className="w-full max-w-lg bg-white rounded-3xl shadow-2xl p-6"
+          >
+            <h2 id="password-title" className="text-2xl font-bold text-slate-900 mb-6">
+              {profileData.has_password ? "Change Password" : "Set Password"}
+            </h2>
+            <PasswordForm
+              hasPassword={profileData.has_password}
+              onCancel={() => setIsPasswordOpen(false)}
+              onSaved={() => {
+                setProfileData((prev) => ({ ...prev, has_password: true }));
+                setIsPasswordOpen(false);
+                alert("Password saved. You can now log in with it.");
+              }}
+            />
+          </div>
+        </div>
+      )}
 
       {/* NEW: Edit Profile Modal */}
       {isEditOpen && (
