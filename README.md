@@ -13,8 +13,10 @@ The idea behind this project is to make it easier for students to find second-ha
 * Browse available products
 * Search items
 * Watchlist for saving interesting listings
-* Chat between buyers and sellers
-* Make and manage offers
+* Live chat between buyers and sellers, with an inbox and unread counts
+* Make, counter, accept, withdraw and cancel offers
+* Alerts for offers, deals and price drops
+* Items show as available, reserved or sold
 * User reputation and reviews
 * Report inappropriate listings
 * Admin dashboard for moderation
@@ -97,6 +99,10 @@ To see a read-only summary of a database, set `MONGO_DB_NAME` to it in `.env` an
 python -m scripts.check_data
 ```
 
+### Categories and pickup locations
+
+Both lists are kept in two files: `backend/constants.py` and `frontend/lib/constants.js`. Change them together. A test fails if they differ.
+
 ### Logging in
 
 * **First time:** continue with Google. This proves that the email address is yours.
@@ -153,10 +159,9 @@ bazaar-iitgn/
 ## Future Improvements
 
 
-* Image upload using cloud storage
-* Better search with filters and categories
-* Real-time chat using WebSockets
-* Notifications for new offers and messages
+* Several photos for each item
+* Search on the server, with sorting
+* Email notifications
 * Payment integration
 * Mobile responsive improvements
 
