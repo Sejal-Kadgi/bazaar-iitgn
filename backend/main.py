@@ -1,11 +1,16 @@
-from fastapi import FastAPI
+import logging
+
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 import cloudinary
 import cloudinary.uploader
 import os
-from dotenv import load_dotenv
+from pymongo.errors import PyMongoError
 
-load_dotenv()
+from config import ALLOWED_ORIGINS
+from database import client
+
+logger = logging.getLogger(__name__)
 
 cloudinary.config(
     cloud_name=os.getenv("CLOUDINARY_CLOUD_NAME"),
@@ -21,7 +26,7 @@ app = FastAPI()
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["https://bazaar-iitgn-fpjg.vercel.app"],
+    allow_origins=ALLOWED_ORIGINS,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -39,3 +44,14 @@ app.include_router(reviews.router)
 app.include_router(reports.router)
 app.include_router(reputation.router)
 app.include_router(notifications.router)
+
+
+@app.get("/health", tags=["Health"])
+def health():
+    """Report whether the API can reach the database."""
+    try:
+        client.admin.command("ping")
+    except PyMongoError:
+        logger.exception("Database health check failed")
+        raise HTTPException(status_code=503, detail="Database unavailable")
+    return {"status": "ok"}
