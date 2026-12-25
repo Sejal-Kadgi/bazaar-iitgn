@@ -1,6 +1,7 @@
 "use client";
 
 import MakeOfferModal from "../../components/MakeOfferModal";
+import OfferActions, { OfferStatus } from "@/components/OfferActions";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -15,11 +16,11 @@ import {
   ShieldCheck,
   Clock3,
   Tag,
-  CheckCircle2,
-  XCircle,
   Star,
 } from "lucide-react";
 import { apiFetch } from "@/lib/api";
+import { PLACEHOLDER_IMAGE } from "@/lib/constants";
+import { timeAgo } from "@/lib/time";
 
 export default function ItemDetailsPage() {
   const router = useRouter();
@@ -305,60 +306,6 @@ export default function ItemDetailsPage() {
     }
   };
 
-  const handleAcceptCounter = async () => {
-    if (!myOffer?.id) return;
-
-    try {
-      const res = await apiFetch(`/offers/accept`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          offer_id: myOffer.id,
-        }),
-      });
-
-      const data = await res.json();
-
-      if (res.ok) {
-        fetchListingDetails(listingId, userEmail);
-      } else {
-        alert(data.detail || "Failed to accept counter offer");
-      }
-    } catch (error) {
-      console.error("Error accepting counter offer:", error);
-      alert("Error accepting counter offer");
-    }
-  };
-
-  const handleRejectCounter = async () => {
-    if (!myOffer?.id) return;
-
-    try {
-      const res = await apiFetch(`/offers/reject`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          offer_id: myOffer.id,
-        }),
-      });
-
-      const data = await res.json();
-
-      if (res.ok) {
-        fetchListingDetails(listingId, userEmail);
-      } else {
-        alert(data.detail || "Failed to reject counter offer");
-      }
-    } catch (error) {
-      console.error("Error rejecting counter offer:", error);
-      alert("Error rejecting counter offer");
-    }
-  };
-
   const handleReportListing = async () => {
     if (!userEmail) {
       alert("Please login first");
@@ -519,9 +466,7 @@ export default function ItemDetailsPage() {
   const images =
     listing.images && listing.images.length > 0
       ? listing.images
-      : [
-          "https://images.unsplash.com/photo-1516321318423-f06f85e504b3?q=80&w=1200&auto=format&fit=crop",
-        ];
+      : [PLACEHOLDER_IMAGE];
 
   const displayImage = selectedImage || images[0];
 
@@ -530,6 +475,7 @@ export default function ItemDetailsPage() {
   const isReserved = listingStatus === "reserved";
   const isSold = listingStatus === "sold";
 
+  const isOwner = Boolean(userEmail) && listing.owner_email === userEmail;
   const myOfferStatus = (myOffer?.status || "").toLowerCase();
 
   return (
@@ -641,6 +587,16 @@ export default function ItemDetailsPage() {
                     {listing.hostel || "Campus"}
                   </p>
                 </div>
+
+                <div className="bg-slate-50 rounded-2xl p-4 border border-slate-200">
+                  <div className="flex items-center gap-2 text-slate-600">
+                    <Clock3 className="w-4 h-4" />
+                    <span className="text-sm">Posted</span>
+                  </div>
+                  <p className="font-semibold text-slate-900 mt-1">
+                    {timeAgo(listing.created_at)}
+                  </p>
+                </div>
               </div>
             </div>
 
@@ -687,14 +643,6 @@ export default function ItemDetailsPage() {
               </div>
 
               <div className="grid sm:grid-cols-2 gap-4 mt-5">
-                <div className="bg-slate-50 rounded-2xl p-4 border border-slate-200">
-                  <p className="text-sm text-slate-500">Response Time</p>
-                  <p className="font-semibold text-slate-900 mt-1 flex items-center gap-2">
-                    <Clock3 className="w-4 h-4 text-blue-600" />
-                    Usually within 15 mins
-                  </p>
-                </div>
-
                 <div className="bg-slate-50 rounded-2xl p-4 border border-slate-200">
                   <p className="text-sm text-slate-500">Listings Posted</p>
                   <p className="font-semibold text-slate-900 mt-1">
@@ -761,50 +709,17 @@ export default function ItemDetailsPage() {
                   </span>
                 </p>
 
-                <p className="text-slate-600 mt-2">
-                  Status:{" "}
-                  <span className="font-semibold text-slate-900 capitalize">
-                    {myOffer.status}
-                  </span>
-                </p>
+                <div className="mt-2">
+                  <OfferStatus status={myOfferStatus} />
+                </div>
 
-                {myOfferStatus === "countered" && (
-                  <div className="flex flex-wrap gap-3 mt-4">
-                    <button
-                      onClick={handleAcceptCounter}
-                      className="flex items-center justify-center gap-2 bg-emerald-100 hover:bg-emerald-200 text-emerald-700 px-4 py-3 rounded-2xl font-medium transition"
-                    >
-                      <CheckCircle2 className="w-4 h-4" />
-                      Accept Counter
-                    </button>
-
-                    <button
-                      onClick={handleRejectCounter}
-                      className="flex items-center justify-center gap-2 bg-red-100 hover:bg-red-200 text-red-700 px-4 py-3 rounded-2xl font-medium transition"
-                    >
-                      <XCircle className="w-4 h-4" />
-                      Reject Counter
-                    </button>
-                  </div>
-                )}
-
-                {myOfferStatus === "pending" && (
-                  <p className="text-amber-700 mt-4 font-medium">
-                    Waiting for seller response.
-                  </p>
-                )}
-
-                {myOfferStatus === "accepted" && (
-                  <p className="text-emerald-700 mt-4 font-medium">
-                    Your offer has been accepted.
-                  </p>
-                )}
-
-                {myOfferStatus === "rejected" && (
-                  <p className="text-red-700 mt-4 font-medium">
-                    Your offer was rejected.
-                  </p>
-                )}
+                <div className="mt-4">
+                  <OfferActions
+                    offer={myOffer}
+                    userEmail={userEmail}
+                    onChanged={() => fetchListingDetails(listingId, userEmail)}
+                  />
+                </div>
 
                 {myOfferStatus === "completed" && (
                   <div className="mt-4">
@@ -832,74 +747,85 @@ export default function ItemDetailsPage() {
               </div>
             )}
 
-            <div className="grid sm:grid-cols-3 gap-4">
-              <button
-                onClick={handleToggleSave}
-                className="flex items-center justify-center gap-2 bg-slate-100 hover:bg-slate-200 text-slate-800 font-medium py-4 rounded-2xl transition"
+            {isOwner ? (
+              <Link
+                href={`/sell?edit=${listingId}`}
+                className="block text-center bg-blue-600 hover:bg-blue-700 text-white font-semibold py-4 rounded-2xl transition"
               >
-                <Heart
-                  className={`w-5 h-5 ${
-                    isSaved ? "fill-red-500 text-red-500" : ""
-                  }`}
-                />
-                {isSaved ? "Saved" : "Save"}
-              </button>
+                Edit Your Listing
+              </Link>
+            ) : (
+              <>
+                <div className="grid sm:grid-cols-3 gap-4">
+                  <button
+                    onClick={handleToggleSave}
+                    className="flex items-center justify-center gap-2 bg-slate-100 hover:bg-slate-200 text-slate-800 font-medium py-4 rounded-2xl transition"
+                  >
+                    <Heart
+                      className={`w-5 h-5 ${
+                        isSaved ? "fill-red-500 text-red-500" : ""
+                      }`}
+                    />
+                    {isSaved ? "Saved" : "Save"}
+                  </button>
 
-              <button
-                onClick={handleMakeOffer}
-                disabled={
-                  !isAvailable ||
-                  (myOffer &&
-                    ["pending", "countered", "accepted"].includes(myOfferStatus))
-                }
-                className={`font-semibold py-4 rounded-2xl transition ${
-                  isAvailable &&
-                  !(
-                    myOffer &&
-                    ["pending", "countered", "accepted"].includes(myOfferStatus)
-                  )
-                    ? "bg-emerald-100 hover:bg-emerald-200 text-emerald-700"
-                    : isReserved
-                    ? "bg-amber-100 text-amber-700 cursor-not-allowed"
-                    : isSold
-                    ? "bg-red-100 text-red-700 cursor-not-allowed"
-                    : "bg-slate-200 text-slate-700 cursor-not-allowed"
-                }`}
-              >
-                {!isAvailable
-                  ? isReserved
-                    ? "Reserved"
-                    : "Sold"
-                  : myOffer &&
-                    ["pending", "countered", "accepted"].includes(myOfferStatus)
-                  ? "Offer Active"
-                  : "Make Offer"}
-              </button>
+                  <button
+                    onClick={handleMakeOffer}
+                    disabled={
+                      !isAvailable ||
+                      (myOffer &&
+                        ["pending", "countered", "accepted"].includes(myOfferStatus))
+                    }
+                    className={`font-semibold py-4 rounded-2xl transition ${
+                      isAvailable &&
+                      !(
+                        myOffer &&
+                        ["pending", "countered", "accepted"].includes(myOfferStatus)
+                      )
+                        ? "bg-emerald-100 hover:bg-emerald-200 text-emerald-700"
+                        : isReserved
+                        ? "bg-amber-100 text-amber-700 cursor-not-allowed"
+                        : isSold
+                        ? "bg-red-100 text-red-700 cursor-not-allowed"
+                        : "bg-slate-200 text-slate-700 cursor-not-allowed"
+                    }`}
+                  >
+                    {!isAvailable
+                      ? isReserved
+                        ? "Reserved"
+                        : "Sold"
+                      : myOffer &&
+                        ["pending", "countered", "accepted"].includes(myOfferStatus)
+                      ? "Offer Active"
+                      : "Make Offer"}
+                  </button>
 
-              <button
-                onClick={handleChatSeller}
-                className="flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-700 text-white font-semibold py-4 rounded-2xl transition"
-              >
-                <MessageCircle className="w-5 h-5" />
-                Chat With Seller
-              </button>
-            </div>
+                  <button
+                    onClick={handleChatSeller}
+                    className="flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-700 text-white font-semibold py-4 rounded-2xl transition"
+                  >
+                    <MessageCircle className="w-5 h-5" />
+                    Chat With Seller
+                  </button>
+                </div>
 
-            <div className="grid sm:grid-cols-2 gap-4 mt-4">
-              <button
-                onClick={handleReportListing}
-                className="flex items-center justify-center gap-2 bg-red-50 hover:bg-red-100 text-red-600 font-medium py-3 rounded-2xl border border-red-200 transition"
-              >
-                Report Listing
-              </button>
+                <div className="grid sm:grid-cols-2 gap-4 mt-4">
+                  <button
+                    onClick={handleReportListing}
+                    className="flex items-center justify-center gap-2 bg-red-50 hover:bg-red-100 text-red-600 font-medium py-3 rounded-2xl border border-red-200 transition"
+                  >
+                    Report Listing
+                  </button>
 
-              <button
-                onClick={handleReportUser}
-                className="flex items-center justify-center gap-2 bg-amber-50 hover:bg-amber-100 text-amber-700 font-medium py-3 rounded-2xl border border-amber-200 transition"
-              >
-                Report Seller
-              </button>
-            </div>
+                  <button
+                    onClick={handleReportUser}
+                    className="flex items-center justify-center gap-2 bg-amber-50 hover:bg-amber-100 text-amber-700 font-medium py-3 rounded-2xl border border-amber-200 transition"
+                  >
+                    Report Seller
+                  </button>
+                </div>
+              </>
+            )}
           </div>
         </div>
       </main>

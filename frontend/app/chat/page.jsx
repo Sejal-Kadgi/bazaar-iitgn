@@ -1,267 +1,73 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, useState } from "react";
 import Link from "next/link";
-import { ArrowLeft, Send, MessageCircle, ShoppingBag } from "lucide-react";
-import { WS_BASE } from "@/lib/config";
-import { apiFetch, getToken } from "@/lib/api";
+import { useSearchParams } from "next/navigation";
+import { ArrowLeft, MessageCircle, ShoppingBag } from "lucide-react";
+import ChatInbox from "@/components/ChatInbox";
+import ChatRoom from "@/components/ChatRoom";
 
-export default function ChatPage() {
-  const [conversationId, setConversationId] = useState("");
-  const [otherEmail, setOtherEmail] = useState("");
-  const [myEmail, setMyEmail] = useState("");
-  const [messages, setMessages] = useState([]);
-  const [messageText, setMessageText] = useState("");
-  const [loading, setLoading] = useState(true);
-  const messagesEndRef = useRef(null);
-  const socketRef = useRef(null);
-
-  useEffect(() => {
-    if (typeof window !== "undefined") {
-      const params = new URLSearchParams(window.location.search);
-      const conversation = params.get("conversationId") || "";
-      const other = params.get("with") || "";
-      const me = localStorage.getItem("userEmail") || "";
-
-      setConversationId(conversation);
-      setOtherEmail(other);
-      setMyEmail(me);
-
-      if (conversation && other && me) {
-        fetchMessages(conversation);
-        connectWebSocket(conversation);
-      } else {
-        setLoading(false);
-      }
-    }
-  }, []);
-
-  useEffect(() => {
-    return () => {
-      if (socketRef.current) {
-        socketRef.current.close();
-      }
-    };
-  }, []);
-
-  useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages]);
-
-  const fetchMessages = async (conversation) => {
-    try {
-      const res = await apiFetch(`/chat/conversation/${conversation}/messages`);
-
-      if (!res.ok) {
-        throw new Error("Failed to fetch messages");
-      }
-
-      const data = await res.json();
-      setMessages(data.messages || []);
-    } catch (error) {
-      console.error("Error fetching messages:", error);
-      setMessages([]);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const connectWebSocket = useCallback((conversation) => {
-    // Close old socket if already exists
-    if (socketRef.current) {
-      socketRef.current.close();
-    }
-
-    const socket = new WebSocket(`${WS_BASE}/chat/ws/${conversation}`);
-    socketRef.current = socket;
-
-    // Prove who we are before anything else is sent
-    socket.onopen = () => {
-      socket.send(JSON.stringify({ type: "auth", token: getToken() }));
-    };
-
-    socket.onmessage = (event) => {
-      const newMessage = JSON.parse(event.data);
-
-      if (newMessage.type === "ready") return;
-
-      if (!newMessage.error) {
-        setMessages((prev) => {
-          const alreadyExists = prev.some(
-            (msg) =>
-              msg._id === newMessage._id ||
-              (msg.content === newMessage.content &&
-                msg.sender_email === newMessage.sender_email &&
-                msg.timestamp === newMessage.timestamp)
-          );
-
-          if (alreadyExists) return prev;
-
-          return [...prev, newMessage];
-        });
-      } else {
-        alert(newMessage.error);
-      }
-    };
-
-    socket.onerror = (err) => {
-      console.error("WebSocket connection error:", err);
-    };
-  }, []);
-
-  const handleSendMessage = () => {
-    if (!messageText.trim()) return;
-
-    if (!socketRef.current || socketRef.current.readyState !== WebSocket.OPEN) {
-      console.error("WebSocket is not connected");
-      alert("Chat connection not ready yet");
-      return;
-    }
-
-    socketRef.current.send(
-      JSON.stringify({
-        content: messageText,
-      })
-    );
-
-    setMessageText("");
-  };
-
-  if (loading) {
-    return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center">
-        <div className="bg-white rounded-3xl border border-slate-200 shadow-sm p-10 text-center">
-          <h2 className="text-2xl font-bold text-slate-900">Loading chat...</h2>
-          <p className="text-slate-500 mt-2">Fetching messages from backend.</p>
-        </div>
-      </div>
-    );
-  }
-
-  if (!conversationId || !otherEmail || !myEmail) {
-    return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center">
-        <div className="bg-white rounded-3xl border border-slate-200 shadow-sm p-10 text-center">
-          <h2 className="text-2xl font-bold text-slate-900">Chat not available</h2>
-          <p className="text-slate-500 mt-2">
-            Missing conversation information.
-          </p>
-          <Link
-            href="/home"
-            className="inline-block mt-5 bg-blue-600 hover:bg-blue-700 text-white px-6 py-3 rounded-2xl font-medium"
-          >
-            Back to Home
-          </Link>
-        </div>
-      </div>
-    );
-  }
+function ChatContent() {
+  const searchParams = useSearchParams();
+  const conversationId = searchParams.get("conversationId");
+  const otherEmail = searchParams.get("with");
+  // AuthGate shows this page only in the browser, after login
+  const [userEmail] = useState(() => localStorage.getItem("userEmail") || "");
 
   return (
     <div className="min-h-screen bg-slate-50">
       <header className="bg-white border-b border-slate-200 sticky top-0 z-50">
         <div className="max-w-5xl mx-auto px-4 py-4 flex items-center justify-between">
-          <Link
-            href="/home"
-            className="flex items-center gap-3 text-2xl font-bold text-slate-900"
-          >
+          <Link href="/home" className="flex items-center gap-3 text-2xl font-bold text-slate-900">
             <ShoppingBag className="w-8 h-8 text-blue-600" />
             <span>Bazaar@IITGN</span>
           </Link>
 
           <Link
-            href="/home"
+            href={conversationId ? "/chat" : "/home"}
             className="flex items-center gap-2 text-slate-600 hover:text-blue-600 font-medium"
           >
             <ArrowLeft className="w-5 h-5" />
-            Back to Home
+            {conversationId ? "All Messages" : "Back to Home"}
           </Link>
         </div>
       </header>
 
       <main className="max-w-5xl mx-auto px-4 py-8">
-        <div className="bg-white rounded-3xl border border-slate-200 shadow-sm p-6 mb-6">
-          <div className="flex items-center gap-4">
-            <div className="w-14 h-14 rounded-2xl bg-blue-100 flex items-center justify-center">
-              <MessageCircle className="w-7 h-7 text-blue-600" />
+        <div className="bg-white rounded-3xl border border-slate-200 shadow-sm p-6">
+          <div className="flex items-center gap-4 mb-6">
+            <div className="w-12 h-12 rounded-2xl bg-blue-100 flex items-center justify-center">
+              <MessageCircle className="w-6 h-6 text-blue-600" />
             </div>
-
-            <div>
-              <h1 className="text-2xl font-bold text-slate-900">Chat</h1>
-              <p className="text-slate-500 text-sm">{otherEmail}</p>
-              <p className="text-slate-400 text-xs mt-1">Conversation ID: {conversationId}</p>
+            <div className="min-w-0">
+              <h1 className="text-2xl font-bold text-slate-900">
+                {conversationId ? "Chat" : "Messages"}
+              </h1>
+              {conversationId && otherEmail && (
+                <p className="text-slate-500 text-sm truncate">{otherEmail}</p>
+              )}
             </div>
           </div>
-        </div>
 
-        <div className="bg-white rounded-3xl border border-slate-200 shadow-sm p-6 min-h-[420px] flex flex-col">
-          <div className="flex-1 space-y-4 overflow-y-auto mb-6">
-            {messages.length > 0 ? (
-              messages.map((msg, index) => {
-                const isMine = msg.sender_email === myEmail;
-
-                return (
-                  <div
-                    key={msg._id || `${msg.sender_email}-${msg.timestamp || index}`}
-                    className={`flex ${isMine ? "justify-end" : "justify-start"}`}
-                  >
-                    <div
-                      className={`max-w-[75%] px-4 py-3 rounded-2xl ${
-                        isMine
-                          ? "bg-blue-600 text-white"
-                          : "bg-slate-100 text-slate-800"
-                      }`}
-                    >
-                      <p className="text-sm">{msg.content}</p>
-                      <p
-                        className={`text-xs mt-2 ${
-                          isMine ? "text-blue-100" : "text-slate-500"
-                        }`}
-                      >
-                        {msg.sender_email}
-                      </p>
-                    </div>
-                  </div>
-                );
-              })
-            ) : (
-              <div className="h-full flex items-center justify-center text-center">
-                <div>
-                  <h3 className="text-xl font-bold text-slate-900">No messages yet</h3>
-                  <p className="text-slate-500 mt-2">
-                    Send the first message.
-                  </p>
-                </div>
-              </div>
-            )}
-            <div ref={messagesEndRef} />
-          </div>
-
-          <div className="border-t border-slate-200 pt-4 flex gap-3">
-            <input
-              type="text"
-              value={messageText}
-              onChange={(e) => setMessageText(e.target.value)}
-              placeholder="Type your message..."
-              maxLength={2000}
-              className="flex-1 px-4 py-3 rounded-2xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500 text-black"
-              onKeyDown={(e) => {
-                if (e.key === "Enter") {
-                  handleSendMessage();
-                }
-              }}
+          {conversationId ? (
+            <ChatRoom
+              key={conversationId}
+              conversationId={conversationId}
+              userEmail={userEmail}
             />
-
-            <button
-              onClick={handleSendMessage}
-              className="px-5 py-3 rounded-2xl bg-blue-600 hover:bg-blue-700 text-white font-medium flex items-center gap-2 transition"
-            >
-              <Send className="w-5 h-5" />
-              Send
-            </button>
-          </div>
+          ) : (
+            <ChatInbox userEmail={userEmail} />
+          )}
         </div>
       </main>
     </div>
+  );
+}
+
+export default function ChatPage() {
+  return (
+    <Suspense fallback={<div className="min-h-screen bg-slate-50" />}>
+      <ChatContent />
+    </Suspense>
   );
 }

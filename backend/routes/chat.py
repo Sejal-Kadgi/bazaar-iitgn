@@ -3,13 +3,15 @@ import logging
 from datetime import datetime
 from typing import Dict, List
 
+from bson import ObjectId
 from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel
+from pymongo.errors import DuplicateKeyError
 
 from auth import current_user, parse_id, require_self, user_from_token
 from config import ALLOWED_ORIGINS
-from database import conversations, listings, messages
+from database import conversations, listings, messages, users
 
 router = APIRouter(prefix="/chat", tags=["Chat"])
 logger = logging.getLogger(__name__)
@@ -28,11 +30,18 @@ class ConnectionManager:
 
     def __init__(self):
         self.active_connections: Dict[str, List[WebSocket]] = {}
+        self.emails: Dict[WebSocket, str] = {}
 
-    def connect(self, conversation_id: str, websocket: WebSocket):
+    def connect(self, conversation_id: str, websocket: WebSocket, email: str):
+        self.emails[websocket] = email
         self.active_connections.setdefault(conversation_id, []).append(websocket)
 
+    def is_viewing(self, conversation_id: str, email: str) -> bool:
+        sockets = list(self.active_connections.get(conversation_id, []))
+        return any(self.emails.get(socket) == email for socket in sockets)
+
     def disconnect(self, conversation_id: str, websocket: WebSocket):
+        self.emails.pop(websocket, None)
         connections = self.active_connections.get(conversation_id, [])
         if websocket in connections:
             connections.remove(websocket)
@@ -52,9 +61,49 @@ manager = ConnectionManager()
 
 def serialize(conversation: dict) -> dict:
     conversation["_id"] = str(conversation["_id"])
-    created_at = conversation.get("created_at")
-    conversation["created_at"] = created_at.isoformat() if created_at else None
+    for field in ("created_at", "last_message_at"):
+        value = conversation.get(field)
+        conversation[field] = value.isoformat() if value else None
     return conversation
+
+
+def side_of(conversation: dict, email: str) -> str:
+    return "buyer" if email == conversation["buyer_email"] else "seller"
+
+
+def with_details(items: list[dict], email: str) -> list[dict]:
+    """Add the item, the other person and unread messages, newest activity first."""
+    listing_ids = [
+        ObjectId(item["listing_id"]) for item in items if ObjectId.is_valid(item["listing_id"])
+    ]
+    titles = {
+        str(item["_id"]): item.get("title")
+        for item in listings.find({"_id": {"$in": listing_ids}}, {"title": 1})
+    }
+    others = {
+        item["_id"]: item["seller_email" if side_of(item, email) == "buyer" else "buyer_email"]
+        for item in items
+    }
+    names = {
+        person["email"]: person.get("full_name")
+        for person in users.find(
+            {"email": {"$in": list(others.values())}}, {"email": 1, "full_name": 1}
+        )
+    }
+
+    items.sort(
+        key=lambda item: item.get("last_message_at") or item.get("created_at") or datetime.min,
+        reverse=True,
+    )
+    for item in items:
+        other = others[item["_id"]]
+        item["other_email"] = other
+        item["other_name"] = names.get(other) or other.split("@")[0]
+        item["listing_title"] = titles.get(item["listing_id"]) or "Removed item"
+        item["my_role"] = side_of(item, email)
+        item["unread"] = item.get(f"{item['my_role']}_unread", 0)
+        serialize(item)
+    return items
 
 
 def find_own_conversation(conversation_id: str, user: dict) -> dict:
@@ -92,13 +141,19 @@ def create_or_get_conversation(
         raise HTTPException(404, "Listing not found")
 
     conversation = {**details, "created_at": datetime.utcnow()}
-    conversation["_id"] = conversations.insert_one(conversation).inserted_id
+    try:
+        conversation["_id"] = conversations.insert_one(conversation).inserted_id
+    except DuplicateKeyError:  # opened twice at the same moment
+        conversation = conversations.find_one(details)
     return {"message": "Conversation created", "conversation": serialize(conversation)}
 
 
 @router.get("/conversation/{conversation_id}/messages")
 def get_messages(conversation_id: str, user: dict = Depends(current_user)):
-    find_own_conversation(conversation_id, user)
+    conversation = find_own_conversation(conversation_id, user)
+    unread = f"{side_of(conversation, user['email'])}_unread"
+    if conversation.get(unread):
+        conversations.update_one({"_id": conversation["_id"]}, {"$set": {unread: 0}})
     data = list(messages.find({"conversation_id": conversation_id}).sort("timestamp", 1))
     for message in data:
         message["_id"] = str(message["_id"])
@@ -110,17 +165,15 @@ def get_messages(conversation_id: str, user: dict = Depends(current_user)):
 @router.get("/user/{email}")
 def get_user_conversations(email: str, user: dict = Depends(current_user)):
     email = require_self(email, user)
-    data = conversations.find(
-        {"$or": [{"buyer_email": email}, {"seller_email": email}]}
-    ).sort("created_at", -1)
-    return {"conversations": [serialize(item) for item in data]}
+    data = conversations.find({"$or": [{"buyer_email": email}, {"seller_email": email}]})
+    return {"conversations": with_details(list(data), email)}
 
 
 @router.get("/seller/{email}/conversations")
 def get_seller_conversations(email: str, user: dict = Depends(current_user)):
     email = require_self(email, user)
     data = conversations.find({"seller_email": email})
-    return {"conversations": [serialize(item) for item in data]}
+    return {"conversations": with_details(list(data), email)}
 
 
 def save_message(conversation: dict, token: str, content: str) -> dict:
@@ -140,6 +193,14 @@ def save_message(conversation: dict, token: str, content: str) -> dict:
         "timestamp": datetime.utcnow(),
     }
     message_id = messages.insert_one(message).inserted_id
+
+    # Keep the inbox up to date without reading every message again
+    changes = {
+        "$set": {"last_message_at": message["timestamp"], "last_message": content[:100]}
+    }
+    if not manager.is_viewing(message["conversation_id"], receiver):
+        changes["$inc"] = {f"{side_of(conversation, receiver)}_unread": 1}
+    conversations.update_one({"_id": conversation["_id"]}, changes)
     return {**message, "_id": str(message_id), "timestamp": message["timestamp"].isoformat()}
 
 
@@ -153,7 +214,8 @@ async def authenticate(websocket: WebSocket, conversation_id: str):
     if not isinstance(token, str):
         raise HTTPException(401, "Please log in")
     user = await run_in_threadpool(user_from_token, token)
-    return token, await run_in_threadpool(find_own_conversation, conversation_id, user)
+    conversation = await run_in_threadpool(find_own_conversation, conversation_id, user)
+    return token, user["email"], conversation
 
 
 @router.websocket("/ws/{conversation_id}")
@@ -165,7 +227,7 @@ async def websocket_chat(websocket: WebSocket, conversation_id: str):
 
     await websocket.accept()
     try:
-        token, conversation = await authenticate(websocket, conversation_id)
+        token, email, conversation = await authenticate(websocket, conversation_id)
     except WebSocketDisconnect:
         return
     except HTTPException as error:
@@ -176,7 +238,7 @@ async def websocket_chat(websocket: WebSocket, conversation_id: str):
         await websocket.close(code=CLOSE_NOT_ALLOWED)
         return
 
-    manager.connect(conversation_id, websocket)
+    manager.connect(conversation_id, websocket, email)
     try:
         await websocket.send_json({"type": "ready"})
         while True:

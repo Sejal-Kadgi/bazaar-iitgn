@@ -1,6 +1,8 @@
 import logging
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 import cloudinary
 import cloudinary.uploader
@@ -8,7 +10,8 @@ import os
 from pymongo.errors import PyMongoError
 
 from config import ALLOWED_ORIGINS
-from database import client
+from database import client, db
+from indexes import create_indexes
 
 logger = logging.getLogger(__name__)
 
@@ -22,7 +25,14 @@ cloudinary.config(
 from routes import auth, listings, offers, user, admin, watchlist, chat 
 from routes import transactions, reviews, reports, reputation, notifications
 
-app = FastAPI()
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    await run_in_threadpool(create_indexes, db)
+    yield
+
+
+app = FastAPI(lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,

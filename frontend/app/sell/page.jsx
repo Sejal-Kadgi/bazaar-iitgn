@@ -15,6 +15,7 @@ import {
   CheckCircle,
 } from "lucide-react";
 import { apiFetch, errorMessage } from "@/lib/api";
+import { CATEGORIES, PICKUP_POINTS } from "@/lib/constants";
 
 function SellPageContent() {
   const router = useRouter();
@@ -37,17 +38,6 @@ function SellPageContent() {
   const [existingImages, setExistingImages] = useState([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isLoadingEditData, setIsLoadingEditData] = useState(false);
-
-  const categories = [
-    "Books",
-    "Electronics",
-    "Cycles",
-    "Hostel Gear",
-    "Furniture",
-    "Clothing",
-    "Sports",
-    "Others",
-  ];
 
   const conditions = ["New", "Like New", "Good", "Used", "Old but Working"];
 
@@ -312,6 +302,7 @@ function SellPageContent() {
                       value={formData.title}
                       onChange={handleChange}
                       placeholder="e.g. Engineering Mechanics Book"
+                      maxLength={120}
                       required
                       className="w-full pl-12 pr-4 py-3 rounded-2xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500 text-black"
                     />
@@ -334,7 +325,7 @@ function SellPageContent() {
                         className="w-full pl-12 pr-4 py-3 rounded-2xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500 text-black appearance-none bg-white"
                       >
                         <option value="">Select category</option>
-                        {categories.map((cat) => (
+                        {CATEGORIES.map((cat) => (
                           <option key={cat} value={cat}>
                             {cat}
                           </option>
@@ -355,6 +346,8 @@ function SellPageContent() {
                         value={formData.price}
                         onChange={handleChange}
                         placeholder="Enter price"
+                        min="1"
+                        max="1000000"
                         required
                         className="w-full pl-12 pr-4 py-3 rounded-2xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500 text-black"
                       />
@@ -390,15 +383,21 @@ function SellPageContent() {
                     </label>
                     <div className="relative">
                       <MapPin className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-400" />
-                      <input
-                        type="text"
+                      <select
                         name="hostel"
-                        value={formData.hostel}
+                        aria-label="Hostel or pickup location"
+                        value={PICKUP_POINTS.includes(formData.hostel) ? formData.hostel : ""}
                         onChange={handleChange}
-                        placeholder="e.g. Hostel A"
                         required
-                        className="w-full pl-12 pr-4 py-3 rounded-2xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500 text-black"
-                      />
+                        className="w-full pl-12 pr-4 py-3 rounded-2xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500 text-black appearance-none bg-white"
+                      >
+                        <option value="">Select location</option>
+                        {PICKUP_POINTS.map((point) => (
+                          <option key={point} value={point}>
+                            {point}
+                          </option>
+                        ))}
+                      </select>
                     </div>
                   </div>
                 </div>
@@ -425,17 +424,20 @@ function SellPageContent() {
                 {/* Contact */}
                 <div>
                   <label className="block text-sm font-medium text-slate-700 mb-2">
-                    Contact Preference
+                    Contact for the buyer (optional)
                   </label>
                   <input
                     type="text"
                     name="contact"
                     value={formData.contact}
                     onChange={handleChange}
-                    placeholder="e.g. WhatsApp / Email / Call"
-                    required
+                    placeholder="e.g. WhatsApp number"
+                    maxLength={200}
                     className="w-full px-4 py-3 rounded-2xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500 text-black"
                   />
+                  <p className="text-xs text-slate-500 mt-2">
+                    Shown only to a buyer after you both agree on a deal.
+                  </p>
                 </div>
 
                 {/* Tags */}

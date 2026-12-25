@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { X, IndianRupee, Tag } from "lucide-react";
 import { apiFetch } from "@/lib/api";
+import { PLACEHOLDER_IMAGE } from "@/lib/constants";
 
 export default function MakeOfferModal({
   isOpen,
@@ -107,7 +108,7 @@ export default function MakeOfferModal({
           <div className="flex items-start gap-4">
             <div className="w-16 h-16 rounded-2xl overflow-hidden bg-slate-200 flex-shrink-0">
               <img
-                src={listing.images?.[0] || "/placeholder.png"}
+                src={listing.images?.[0] || PLACEHOLDER_IMAGE}
                 alt={listing.title}
                 className="w-full h-full object-cover"
               />
