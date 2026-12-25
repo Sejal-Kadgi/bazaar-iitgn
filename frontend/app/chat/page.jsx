@@ -3,9 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { ArrowLeft, Send, MessageCircle, ShoppingBag } from "lucide-react";
-
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
-const WS_BASE = process.env.NEXT_PUBLIC_WS_URL || "ws://127.0.0.1:8000";
+import { API_BASE, WS_BASE } from "@/lib/config";
 
 export default function ChatPage() {
   const [conversationId, setConversationId] = useState("");
