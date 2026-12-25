@@ -15,12 +15,42 @@ import {
   Eye,
   Pencil,
   Trash2,
-  IndianRupee,
-  MessageCircle,
-  CheckCircle2,
-  XCircle,
 } from "lucide-react";
-import { apiFetch } from "@/lib/api";
+import { apiFetch, errorMessage } from "@/lib/api";
+import { timeAgo } from "@/lib/time";
+import ChatInbox from "@/components/ChatInbox";
+import OfferActions, { OfferStatus } from "@/components/OfferActions";
+
+const isActiveOffer = (offer) => ["pending", "countered", "accepted"].includes(offer.status);
+
+function OfferCard({ offer, userEmail, onChanged }) {
+  const isSeller = offer.seller_email === userEmail;
+  return (
+    <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 flex flex-col gap-3">
+      <div className="flex items-start justify-between gap-4">
+        <div className="min-w-0">
+          <h3 className="font-semibold text-slate-900">
+            {offer.listing_exists ? (
+              <Link href={`/item-details?id=${offer.listing_id}`} className="hover:underline">
+                {offer.listing_title}
+              </Link>
+            ) : (
+              offer.listing_title
+            )}
+          </h3>
+          <p className="text-sm text-slate-500 mt-1 break-words">
+            {isSeller ? `Buyer: ${offer.buyer_email}` : `Seller: ${offer.seller_email}`}
+          </p>
+          <p className="text-sm text-slate-500 mt-1">
+            Listed at ₹{offer.original_price} · Offer ₹{offer.current_price}
+          </p>
+        </div>
+        <OfferStatus status={offer.status} />
+      </div>
+      <OfferActions offer={offer} userEmail={userEmail} onChanged={onChanged} />
+    </div>
+  );
+}
 
 export default function DashboardPage() {
   const router = useRouter();
@@ -32,8 +62,8 @@ export default function DashboardPage() {
   const [buyerOffers, setBuyerOffers] = useState([]);   // offers I made
   const [watchlistItems, setWatchlistItems] = useState([]);
   const [notifications, setNotifications] = useState([]);
-  const [buyerEnquiries, setBuyerEnquiries] = useState([]);
-  const [loadingEnquiries, setLoadingEnquiries] = useState(true);
+  const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
 
   const [stats, setStats] = useState({
     listings: 0,
@@ -43,24 +73,18 @@ export default function DashboardPage() {
     alerts: 0,
   });
 
-  const [counterPriceMap, setCounterPriceMap] = useState({});
-
   useEffect(() => {
     const savedEmail = localStorage.getItem("userEmail");
     if (savedEmail) {
       setUserEmail(savedEmail);
       fetchDashboardData(savedEmail);
-      fetchBuyerEnquiries(savedEmail);
-    } else {
-      setLoadingEnquiries(false);
     }
   }, []);
 
   const fetchDashboardData = async (email) => {
     try {
-      const [profileRes, listingsRes, sellerOffersRes, buyerOffersRes, watchlistRes, notificationsRes] =
+      const [listingsRes, sellerOffersRes, buyerOffersRes, watchlistRes, notificationsRes] =
         await Promise.all([
-          apiFetch(`/user/profile/${encodeURIComponent(email)}`), // keep if route exists
           apiFetch(`/listings/my/${encodeURIComponent(email)}`),
           apiFetch(`/offers/seller/${encodeURIComponent(email)}`),
           apiFetch(`/offers/buyer/${encodeURIComponent(email)}`),
@@ -68,12 +92,10 @@ export default function DashboardPage() {
           apiFetch(`/notifications/${encodeURIComponent(email)}`),
         ]);
 
-      const profileData = profileRes.ok ? await profileRes.json() : null;
-      const listingsData = listingsRes.ok ? await listingsRes.json() : [];
-      const sellerOffersData = sellerOffersRes.ok ? await sellerOffersRes.json() : [];
-      const buyerOffersData = buyerOffersRes.ok ? await buyerOffersRes.json() : [];
-      const watchlistData = watchlistRes.ok ? await watchlistRes.json() : [];
-      const notificationsData = notificationsRes.ok ? await notificationsRes.json() : [];
+      const responses = [listingsRes, sellerOffersRes, buyerOffersRes, watchlistRes, notificationsRes];
+      setLoadFailed(responses.some((res) => !res.ok));
+      const [listingsData, sellerOffersData, buyerOffersData, watchlistData, notificationsData] =
+        await Promise.all(responses.map((res) => (res.ok ? res.json() : [])));
 
       setMyListings(
         listingsData.map((item) => ({
@@ -83,37 +105,12 @@ export default function DashboardPage() {
           status: item.status
             ? item.status.charAt(0).toUpperCase() + item.status.slice(1)
             : "Available",
+          postedAt: item.created_at,
         }))
       );
 
-      setSellerOffers(
-        sellerOffersData.map((offer) => ({
-          id: offer.id || offer._id,
-          item: offer.listing_title || `Listing ID: ${offer.listing_id}`,
-          buyerEmail: offer.buyer_email,
-          sellerEmail: offer.seller_email,
-          listingId: offer.listing_id,
-          offerAmount: offer.current_price ?? offer.offer_price ?? offer.price ?? 0,
-          originalPrice: offer.original_price ?? null,
-          status: offer.status
-            ? offer.status.charAt(0).toUpperCase() + offer.status.slice(1)
-            : "Pending",
-        }))
-      );
-
-      setBuyerOffers(
-        buyerOffersData.map((offer) => ({
-          id: offer.id || offer._id,
-          item: offer.listing_title || `Listing ID: ${offer.listing_id}`,
-          sellerEmail: offer.seller_email,
-          listingId: offer.listing_id,
-          offerAmount: offer.current_price ?? offer.offer_price ?? offer.price ?? 0,
-          originalPrice: offer.original_price ?? null,
-          status: offer.status
-            ? offer.status.charAt(0).toUpperCase() + offer.status.slice(1)
-            : "Pending",
-        }))
-      );
+      setSellerOffers(sellerOffersData);
+      setBuyerOffers(buyerOffersData);
 
       setWatchlistItems(
         watchlistData.map((item) => ({
@@ -126,43 +123,18 @@ export default function DashboardPage() {
       setNotifications(notificationsData);
 
       setStats({
-        listings: profileData?.stats?.listings || listingsData.length || 0,
-        sellerOffers: sellerOffersData.length || 0,
-        buyerOffers: buyerOffersData.length || 0,
-        watchlist: profileData?.stats?.watchlist || watchlistData.length || 0,
-        alerts: notificationsData.length || 0,
+        listings: listingsData.filter((item) => item.status !== "sold").length,
+        sellerOffers: sellerOffersData.filter(isActiveOffer).length,
+        buyerOffers: buyerOffersData.filter(isActiveOffer).length,
+        watchlist: watchlistData.length,
+        alerts: notificationsData.filter((note) => !note.read).length,
       });
     } catch (error) {
       console.error("Error fetching dashboard data:", error);
-    }
-  };
-
-  const fetchBuyerEnquiries = async (email) => {
-    try {
-      const res = await apiFetch(
-        `/chat/seller/${encodeURIComponent(email)}/conversations`
-      );
-
-      if (!res.ok) {
-        throw new Error("Failed to fetch buyer enquiries");
-      }
-
-      const data = await res.json();
-      setBuyerEnquiries(data.conversations || []);
-    } catch (error) {
-      console.error("Error fetching buyer enquiries:", error);
-      setBuyerEnquiries([]);
+      setLoadFailed(true);
     } finally {
-      setLoadingEnquiries(false);
+      setLoading(false);
     }
-  };
-
-  const handleReplyToBuyer = (conversation) => {
-    router.push(
-      `/chat?conversationId=${conversation._id}&with=${encodeURIComponent(
-        conversation.buyer_email
-      )}`
-    );
   };
 
   const handleViewListing = (listingId) => {
@@ -200,122 +172,35 @@ export default function DashboardPage() {
     }
   };
 
-  const handleAcceptOffer = async (offerId) => {
-    try {
-      const res = await apiFetch(`/offers/accept`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          offer_id: offerId,
-        }),
-      });
-
-      const data = await res.json();
-
-      if (res.ok) {
-        fetchDashboardData(userEmail);
-      } else {
-        alert(data.detail || "Failed to accept offer");
-      }
-    } catch (error) {
-      console.error("Error accepting offer:", error);
-      alert("Error accepting offer");
-    }
-  };
-
-  const handleRejectOffer = async (offerId) => {
-    try {
-      const res = await apiFetch(`/offers/reject`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          offer_id: offerId,
-        }),
-      });
-
-      const data = await res.json();
-
-      if (res.ok) {
-        fetchDashboardData(userEmail);
-      } else {
-        alert(data.detail || "Failed to reject offer");
-      }
-    } catch (error) {
-      console.error("Error rejecting offer:", error);
-      alert("Error rejecting offer");
-    }
-  };
-
-  const handleCounterPriceChange = (offerId, value) => {
-    setCounterPriceMap((prev) => ({
-      ...prev,
-      [offerId]: value,
-    }));
-  };
-
-  const handleCounterOffer = async (offerId) => {
-    const counterPrice = counterPriceMap[offerId];
-
-    if (!counterPrice || Number(counterPrice) <= 0) {
-      alert("Enter a valid counter price");
+  const handleSetStatus = async (listingId, status) => {
+    if (
+      status === "sold" &&
+      !window.confirm("Mark this item as sold? Any open offers on it will be closed.")
+    ) {
       return;
     }
 
     try {
-      const res = await apiFetch(`/offers/counter`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          offer_id: offerId,
-          counter_price: Number(counterPrice),
-        }),
+      const res = await apiFetch(`/listings/${listingId}/status`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status }),
       });
-
-      const data = await res.json();
-
-      if (res.ok) {
-        setCounterPriceMap((prev) => ({
-          ...prev,
-          [offerId]: "",
-        }));
-        fetchDashboardData(userEmail);
-      } else {
-        alert(data.detail || "Failed to send counter offer");
-      }
+      if (!res.ok) alert(errorMessage(await res.json(), "Failed to update the item"));
+      fetchDashboardData(userEmail);
     } catch (error) {
-      console.error("Error sending counter offer:", error);
-      alert("Error sending counter offer");
+      console.error("Error updating item status:", error);
+      alert("Error updating the item");
     }
   };
 
-  const handleCompleteTrade = async (offerId) => {
-    try {
-      const res = await apiFetch(`/offers/complete`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          offer_id: offerId,
-        }),
-      });
-
-      const data = await res.json();
-
-      if (res.ok) {
-        fetchDashboardData(userEmail);
-      } else {
-        alert(data.detail || "Failed to complete trade");
-      }
-    } catch (error) {
-      console.error("Error completing trade:", error);
-      alert("Error completing trade");
+  const handleReadAlerts = async () => {
+    const res = await apiFetch(`/notifications/read-all/${encodeURIComponent(userEmail)}`, {
+      method: "PUT",
+    });
+    if (res.ok) {
+      setNotifications((prev) => prev.map((note) => ({ ...note, read: true })));
+      setStats((prev) => ({ ...prev, alerts: 0 }));
     }
   };
 
@@ -341,13 +226,10 @@ export default function DashboardPage() {
     }
   };
 
-  const getStatusClass = (status) => {
-    if (status === "Accepted") return "bg-emerald-100 text-emerald-700";
-    if (status === "Rejected") return "bg-red-100 text-red-700";
-    if (status === "Completed") return "bg-purple-100 text-purple-700";
-    if (status === "Countered") return "bg-blue-100 text-blue-700";
-    return "bg-amber-100 text-amber-700";
-  };
+  // Items sold to a buyer on this site cannot be put back on sale
+  const soldHere = new Set(
+    sellerOffers.filter((offer) => offer.status === "completed").map((offer) => offer.listing_id)
+  );
 
   return (
     <div className="min-h-screen bg-slate-50">
@@ -396,6 +278,12 @@ export default function DashboardPage() {
           </div>
         </div>
 
+        {loadFailed && (
+          <p role="alert" className="bg-red-50 border border-red-200 text-red-700 rounded-2xl p-4 mb-8">
+            Some of your dashboard could not be loaded. Please refresh the page.
+          </p>
+        )}
+
         <section className="grid sm:grid-cols-2 lg:grid-cols-5 gap-5 mb-8">
           <div className="bg-white rounded-3xl border border-slate-200 shadow-sm p-5">
             <div className="flex items-center gap-3 mb-3">
@@ -408,7 +296,7 @@ export default function DashboardPage() {
           <div className="bg-white rounded-3xl border border-slate-200 shadow-sm p-5">
             <div className="flex items-center gap-3 mb-3">
               <Tag className="w-6 h-6 text-amber-600" />
-              <h3 className="font-semibold text-slate-800">Offers Received</h3>
+              <h3 className="font-semibold text-slate-800">Open Offers Received</h3>
             </div>
             <p className="text-3xl font-bold text-slate-900">{stats.sellerOffers}</p>
           </div>
@@ -416,7 +304,7 @@ export default function DashboardPage() {
           <div className="bg-white rounded-3xl border border-slate-200 shadow-sm p-5">
             <div className="flex items-center gap-3 mb-3">
               <Tag className="w-6 h-6 text-indigo-600" />
-              <h3 className="font-semibold text-slate-800">My Offers</h3>
+              <h3 className="font-semibold text-slate-800">My Open Offers</h3>
             </div>
             <p className="text-3xl font-bold text-slate-900">{stats.buyerOffers}</p>
           </div>
@@ -432,7 +320,7 @@ export default function DashboardPage() {
           <div className="bg-white rounded-3xl border border-slate-200 shadow-sm p-5">
             <div className="flex items-center gap-3 mb-3">
               <Bell className="w-6 h-6 text-emerald-600" />
-              <h3 className="font-semibold text-slate-800">Alerts</h3>
+              <h3 className="font-semibold text-slate-800">New Alerts</h3>
             </div>
             <p className="text-3xl font-bold text-slate-900">{stats.alerts}</p>
           </div>
@@ -452,7 +340,9 @@ export default function DashboardPage() {
                     >
                       <div>
                         <h3 className="font-semibold text-slate-900">{item.title}</h3>
-                        <p className="text-sm text-slate-500 mt-1">{item.price}</p>
+                        <p className="text-sm text-slate-500 mt-1">
+                          {item.price} · posted {timeAgo(item.postedAt)}
+                        </p>
                       </div>
 
                       <div className="flex items-center gap-3 flex-wrap">
@@ -469,6 +359,24 @@ export default function DashboardPage() {
                         >
                           {item.status}
                         </span>
+
+                        {item.status === "Available" && (
+                          <button
+                            onClick={() => handleSetStatus(item.id, "sold")}
+                            className="px-3 py-2 rounded-xl bg-white border border-slate-200 hover:bg-slate-100 text-sm text-slate-700"
+                          >
+                            Mark as sold
+                          </button>
+                        )}
+
+                        {item.status === "Sold" && !soldHere.has(item.id) && (
+                          <button
+                            onClick={() => handleSetStatus(item.id, "available")}
+                            className="px-3 py-2 rounded-xl bg-white border border-slate-200 hover:bg-slate-100 text-sm text-slate-700"
+                          >
+                            Sell again
+                          </button>
+                        )}
 
                         <button
                           onClick={() => handleViewListing(item.id)}
@@ -497,48 +405,14 @@ export default function DashboardPage() {
                     </div>
                   ))
                 ) : (
-                  <p className="text-slate-500">No listings yet.</p>
+                  <p className="text-slate-500">{loading ? "Loading..." : "No listings yet."}</p>
                 )}
               </div>
             </section>
 
             <section className="bg-white rounded-3xl border border-slate-200 shadow-sm p-6">
-              <h2 className="text-2xl font-bold text-slate-900 mb-2">Buyer Enquiries</h2>
-              <p className="text-slate-500 mb-5">
-                Buyers who started conversations for your listings.
-              </p>
-
-              {loadingEnquiries ? (
-                <p className="text-slate-500">Loading enquiries...</p>
-              ) : buyerEnquiries.length > 0 ? (
-                <div className="space-y-4">
-                  {buyerEnquiries.map((conversation) => (
-                    <div
-                      key={conversation._id}
-                      className="bg-slate-50 border border-slate-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4"
-                    >
-                      <div>
-                        <h3 className="font-semibold text-slate-900">
-                          Buyer: {conversation.buyer_email}
-                        </h3>
-                        <p className="text-sm text-slate-500 mt-1">
-                          Listing ID: {conversation.listing_id}
-                        </p>
-                      </div>
-
-                      <button
-                        onClick={() => handleReplyToBuyer(conversation)}
-                        className="flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-700 text-white px-5 py-3 rounded-2xl font-medium transition"
-                      >
-                        <MessageCircle className="w-4 h-4" />
-                        Reply
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <p className="text-slate-500">No buyer enquiries yet.</p>
-              )}
+              <h2 className="text-2xl font-bold text-slate-900 mb-2">Messages</h2>
+              {userEmail && <ChatInbox userEmail={userEmail} />}
             </section>
 
             <section className="bg-white rounded-3xl border border-slate-200 shadow-sm p-6">
@@ -547,96 +421,15 @@ export default function DashboardPage() {
               <div className="space-y-4">
                 {sellerOffers.length > 0 ? (
                   sellerOffers.map((offer) => (
-                    <div
+                    <OfferCard
                       key={offer.id}
-                      className="bg-slate-50 border border-slate-200 rounded-2xl p-4 flex flex-col gap-4"
-                    >
-                      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-                        <div>
-                          <h3 className="font-semibold text-slate-900">{offer.item}</h3>
-
-                          <p className="text-sm text-slate-500 mt-1">
-                            Buyer: {offer.buyerEmail}
-                          </p>
-
-                          <p className="text-sm text-slate-500 mt-1">
-                            Listing ID: {offer.listingId}
-                          </p>
-
-                          {offer.originalPrice !== null && (
-                            <p className="text-sm text-slate-500 mt-1">
-                              Listed Price: ₹{offer.originalPrice}
-                            </p>
-                          )}
-
-                          <p className="text-sm text-slate-500 mt-1 flex items-center gap-1">
-                            <IndianRupee className="w-4 h-4" />
-                            Offer: ₹{offer.offerAmount}
-                          </p>
-                        </div>
-
-                        <span
-                          className={`px-3 py-1 rounded-full text-xs font-medium w-fit ${getStatusClass(
-                            offer.status
-                          )}`}
-                        >
-                          {offer.status}
-                        </span>
-                      </div>
-
-                      {(offer.status === "Pending" || offer.status === "Countered") && (
-                        <div className="flex flex-wrap gap-3 items-center">
-                          <button
-                            onClick={() => handleAcceptOffer(offer.id)}
-                            className="flex items-center justify-center gap-2 bg-emerald-100 hover:bg-emerald-200 text-emerald-700 px-4 py-2 rounded-2xl font-medium transition"
-                          >
-                            <CheckCircle2 className="w-4 h-4" />
-                            Accept
-                          </button>
-
-                          <button
-                            onClick={() => handleRejectOffer(offer.id)}
-                            className="flex items-center justify-center gap-2 bg-red-100 hover:bg-red-200 text-red-700 px-4 py-2 rounded-2xl font-medium transition"
-                          >
-                            <XCircle className="w-4 h-4" />
-                            Reject
-                          </button>
-
-                          <input
-                            type="number"
-                            min="1"
-                            value={counterPriceMap[offer.id] || ""}
-                            onChange={(e) =>
-                              handleCounterPriceChange(offer.id, e.target.value)
-                            }
-                            placeholder="Counter price"
-                            className="px-3 py-2 rounded-2xl border border-slate-300 bg-white text-slate-900 text-sm outline-none"
-                          />
-
-                          <button
-                            onClick={() => handleCounterOffer(offer.id)}
-                            className="flex items-center justify-center gap-2 bg-blue-100 hover:bg-blue-200 text-blue-700 px-4 py-2 rounded-2xl font-medium transition"
-                          >
-                            Counter
-                          </button>
-                        </div>
-                      )}
-
-                      {offer.status === "Accepted" && (
-                        <div className="flex flex-wrap gap-3">
-                          <button
-                            onClick={() => handleCompleteTrade(offer.id)}
-                            className="flex items-center justify-center gap-2 bg-purple-100 hover:bg-purple-200 text-purple-700 px-4 py-2 rounded-2xl font-medium transition"
-                          >
-                            <CheckCircle2 className="w-4 h-4" />
-                            Mark Complete
-                          </button>
-                        </div>
-                      )}
-                    </div>
+                      offer={offer}
+                      userEmail={userEmail}
+                      onChanged={() => fetchDashboardData(userEmail)}
+                    />
                   ))
                 ) : (
-                  <p className="text-slate-500">No offers on your listings yet.</p>
+                  <p className="text-slate-500">{loading ? "Loading..." : "No offers on your listings yet."}</p>
                 )}
               </div>
             </section>
@@ -647,39 +440,15 @@ export default function DashboardPage() {
               <div className="space-y-4">
                 {buyerOffers.length > 0 ? (
                   buyerOffers.map((offer) => (
-                    <div
+                    <OfferCard
                       key={offer.id}
-                      className="bg-slate-50 border border-slate-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4"
-                    >
-                      <div>
-                        <h3 className="font-semibold text-slate-900">{offer.item}</h3>
-
-                        <p className="text-sm text-slate-500 mt-1">
-                          Seller: {offer.sellerEmail}
-                        </p>
-
-                        {offer.originalPrice !== null && (
-                          <p className="text-sm text-slate-500 mt-1">
-                            Listed Price: ₹{offer.originalPrice}
-                          </p>
-                        )}
-
-                        <p className="text-sm text-slate-500 mt-1">
-                          Your Offer: ₹{offer.offerAmount}
-                        </p>
-                      </div>
-
-                      <span
-                        className={`px-3 py-1 rounded-full text-xs font-medium w-fit ${getStatusClass(
-                          offer.status
-                        )}`}
-                      >
-                        {offer.status}
-                      </span>
-                    </div>
+                      offer={offer}
+                      userEmail={userEmail}
+                      onChanged={() => fetchDashboardData(userEmail)}
+                    />
                   ))
                 ) : (
-                  <p className="text-slate-500">You have not made any offers yet.</p>
+                  <p className="text-slate-500">{loading ? "Loading..." : "You have not made any offers yet."}</p>
                 )}
               </div>
             </section>
@@ -717,15 +486,23 @@ export default function DashboardPage() {
                     </div>
                   ))
                 ) : (
-                  <p className="text-slate-500">No watchlist items yet.</p>
+                  <p className="text-slate-500">{loading ? "Loading..." : "No watchlist items yet."}</p>
                 )}
               </div>
             </section>
 
             <section className="bg-white rounded-3xl border border-slate-200 shadow-sm p-6">
-              <h2 className="text-2xl font-bold text-slate-900 mb-5">
-                Price-drop & Activity Alerts
-              </h2>
+              <div className="flex items-center justify-between gap-3 mb-5">
+                <h2 className="text-2xl font-bold text-slate-900">Alerts</h2>
+                {stats.alerts > 0 && (
+                  <button
+                    onClick={handleReadAlerts}
+                    className="text-sm font-medium text-blue-600 hover:underline"
+                  >
+                    Mark all as read
+                  </button>
+                )}
+              </div>
 
               <div className="space-y-4">
                 {notifications.length > 0 ? (
@@ -737,8 +514,18 @@ export default function DashboardPage() {
                       <Clock3 className="w-5 h-5 text-blue-600 mt-0.5" />
                       <div>
                         <p className="text-sm text-slate-700">
-                          {note.message || "New activity"}
+                          {note.listing_id ? (
+                            <Link
+                              href={`/item-details?id=${note.listing_id}`}
+                              className="hover:underline"
+                            >
+                              {note.message}
+                            </Link>
+                          ) : (
+                            note.message || "New activity"
+                          )}
                         </p>
+                        <p className="text-xs text-slate-500 mt-1">{timeAgo(note.created_at)}</p>
                         {!note.read && (
                           <p className="text-xs text-emerald-600 mt-1 font-medium">
                             New
@@ -748,7 +535,7 @@ export default function DashboardPage() {
                     </div>
                   ))
                 ) : (
-                  <p className="text-slate-500">No notifications yet.</p>
+                  <p className="text-slate-500">{loading ? "Loading..." : "No notifications yet."}</p>
                 )}
               </div>
             </section>
