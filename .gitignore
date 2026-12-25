@@ -48,3 +48,8 @@ __pycache__/
 # General virtual env names
 venv/
 .venv/
+
+# Database backups (contain personal data)
+*.archive
+*.archive.gz
+backups/

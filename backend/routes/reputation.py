@@ -1,4 +1,6 @@
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
+
+from auth import current_user
 from database import users
 from datetime import datetime
 
@@ -31,7 +33,7 @@ def calculate_karma(user_doc):
 
 
 @router.get("/{email}")
-def get_reputation(email: str):
+def get_reputation(email: str, viewer: dict = Depends(current_user)):
     email = email.strip().lower()
     user = users.find_one({"email": email}, {"_id": 0, "password": 0})
 

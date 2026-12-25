@@ -1,8 +1,9 @@
-import os
 from pymongo import MongoClient
 
-client = MongoClient(os.getenv("MONGO_URI"))
-db = client["bazaar"]
+from config import MONGO_DB_NAME, MONGO_URI
+
+client = MongoClient(MONGO_URI, serverSelectionTimeoutMS=10000)
+db = client[MONGO_DB_NAME]
 
 users = db["users"]
 listings = db["listings"]
@@ -12,8 +13,6 @@ notifications = db["notifications"]
 reports = db["reports"]
 messages = db["messages"]
 chats=db["chats"]
-listings = db["listings"]
 transactions = db["transactions"]
 reviews = db["reviews"]
-reports = db["reports"]
 conversations = db["conversations"]

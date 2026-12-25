@@ -16,12 +16,10 @@ import {
   UserCheck,
   Package,
 } from "lucide-react";
-
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
+import { apiFetch, errorMessage } from "@/lib/api";
 
 export default function AdminPage() {
   const [userRole, setUserRole] = useState(null);
-  const [adminEmail, setAdminEmail] = useState("");
 
   const [reportedListings, setReportedListings] = useState([]);
   const [users, setUsers] = useState([]);
@@ -39,7 +37,6 @@ export default function AdminPage() {
     const savedEmail = localStorage.getItem("userEmail");
 
     setUserRole(savedRole);
-    setAdminEmail(savedEmail || "");
 
     if (savedRole !== "admin") {
       alert("Access denied. Admins only.");
@@ -48,11 +45,11 @@ export default function AdminPage() {
     }
 
     if (savedEmail) {
-      fetchAdminData(savedEmail);
+      fetchAdminData();
     }
   }, []);
 
-  const fetchAdminData = async (email) => {
+  const fetchAdminData = async () => {
     try {
       let reportsData = [];
       let listingsData = [];
@@ -60,7 +57,7 @@ export default function AdminPage() {
 
       // FIXED: Fetch reports from reports.py
       try {
-        const reportsRes = await fetch(`${API_BASE}/reports/admin/all`);
+        const reportsRes = await apiFetch(`/reports/admin/all`);
         if (reportsRes.ok) {
           const reportsJson = await reportsRes.json();
           reportsData = reportsJson.reports || [];
@@ -71,7 +68,7 @@ export default function AdminPage() {
 
       // Keep existing listings route if your backend already has it
       try {
-        const listingsRes = await fetch(`${API_BASE}/admin/listings?email=${email}`);
+        const listingsRes = await apiFetch(`/admin/listings`);
         if (listingsRes.ok) {
           listingsData = await listingsRes.json();
         }
@@ -81,7 +78,7 @@ export default function AdminPage() {
 
       // Keep existing users route if your backend already has it
       try {
-        const usersRes = await fetch(`${API_BASE}/admin/users?email=${email}`);
+        const usersRes = await apiFetch(`/admin/users`);
         if (usersRes.ok) {
           usersData = await usersRes.json();
         }
@@ -151,7 +148,7 @@ export default function AdminPage() {
         name: user.full_name || user.email.split("@")[0],
         email: user.email,
         role: user.role || "user",
-        status: user.banned ? "Flagged" : "Active",
+        status: user.banned ? "Suspended" : "Active",
       }));
 
       setReportedListings(formattedReportedListings);
@@ -176,15 +173,15 @@ export default function AdminPage() {
     }
 
     try {
-      const res = await fetch(
-        `${API_BASE}/admin/listing/${listingId}?email=${adminEmail}`,
+      const res = await apiFetch(
+        `/admin/listing/${listingId}`,
         {
           method: "DELETE",
         }
       );
 
       if (res.ok) {
-        fetchAdminData(adminEmail);
+        fetchAdminData();
       } else {
         alert("Failed to delete listing");
       }
@@ -197,15 +194,15 @@ export default function AdminPage() {
   // FIXED: match reports.py route
   const handleResolveReport = async (reportId) => {
     try {
-      const res = await fetch(
-        `${API_BASE}/reports/admin/${reportId}?status=resolved`,
+      const res = await apiFetch(
+        `/reports/admin/${reportId}?status=resolved`,
         {
           method: "PATCH",
         }
       );
 
       if (res.ok) {
-        fetchAdminData(adminEmail);
+        fetchAdminData();
       } else {
         alert("Failed to resolve report");
       }
@@ -217,15 +214,15 @@ export default function AdminPage() {
 
     const handleMarkUnderReview = async (reportId) => {
       try {
-        const res = await fetch(
-          `${API_BASE}/reports/admin/${reportId}?status=reviewed`,
+        const res = await apiFetch(
+          `/reports/admin/${reportId}?status=reviewed`,
           {
             method: "PATCH",
           }
         );
 
         if (res.ok) {
-          fetchAdminData(adminEmail);
+          fetchAdminData();
           alert("Marked as under review");
         } else {
           alert("Failed to mark report as under review");
@@ -247,41 +244,41 @@ export default function AdminPage() {
 
   const handlePromoteUser = async (userId) => {
     try {
-      const res = await fetch(
-        `${API_BASE}/admin/user/promote/${userId}?email=${adminEmail}`,
+      const res = await apiFetch(
+        `/admin/user/promote/${userId}`,
         {
           method: "PUT",
         }
       );
 
       if (res.ok) {
-        fetchAdminData(adminEmail);
+        fetchAdminData();
       } else {
-        alert("Promote user route not added yet in backend");
+        alert(errorMessage(await res.json(), "Failed to promote user"));
       }
     } catch (error) {
       console.error("Error promoting user:", error);
-      alert("Promote user route not available yet");
+      alert("Error promoting user");
     }
   };
 
-  const handleFlagUser = async (userId) => {
+  const handleFlagUser = async (userId, suspended) => {
     try {
-      const res = await fetch(
-        `${API_BASE}/admin/user/flag/${userId}?email=${adminEmail}`,
+      const res = await apiFetch(
+        `/admin/user/${suspended ? "unflag" : "flag"}/${userId}`,
         {
           method: "PUT",
         }
       );
 
       if (res.ok) {
-        fetchAdminData(adminEmail);
+        fetchAdminData();
       } else {
-        alert("Flag user route not added yet in backend");
+        alert(errorMessage(await res.json(), "Failed to update user"));
       }
     } catch (error) {
       console.error("Error flagging user:", error);
-      alert("Flag user route not available yet");
+      alert("Error updating user");
     }
   };
 
@@ -500,11 +497,11 @@ export default function AdminPage() {
                       </button>
 
                       <button
-                        onClick={() => handleFlagUser(user.id)}
+                        onClick={() => handleFlagUser(user.id, user.status === "Suspended")}
                         className="flex items-center gap-2 px-3 py-2 rounded-xl bg-red-50 text-red-600 border border-red-200 hover:bg-red-100"
                       >
                         <Ban className="w-4 h-4" />
-                        Flag
+                        {user.status === "Suspended" ? "Restore" : "Suspend"}
                       </button>
                     </div>
                   </div>

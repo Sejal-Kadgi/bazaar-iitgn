@@ -1,5 +1,7 @@
-from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+
+from auth import current_user
 from database import reviews, transactions, users
 from bson import ObjectId
 from datetime import datetime
@@ -12,22 +14,16 @@ router = APIRouter(prefix="/reviews", tags=["Reviews"])
 # -----------------------------
 class ReviewCreate(BaseModel):
     transaction_id: str
-    reviewer_email: str
-    reviewee_email: str
     rating: int
-    comment: str = ""
+    comment: str = Field("", max_length=1000)
 
 
 # -----------------------------
 # Create Review (BUYER ONLY)
 # -----------------------------
 @router.post("/")
-def create_review(data: ReviewCreate):
-    reviewer_email = data.reviewer_email.strip().lower()
-    reviewee_email = data.reviewee_email.strip().lower()
-
-    if reviewer_email == reviewee_email:
-        raise HTTPException(status_code=400, detail="You cannot review yourself")
+def create_review(data: ReviewCreate, user: dict = Depends(current_user)):
+    reviewer_email = user["email"]
 
     if data.rating < 1 or data.rating > 5:
         raise HTTPException(status_code=400, detail="Rating must be between 1 and 5")
@@ -38,7 +34,8 @@ def create_review(data: ReviewCreate):
     except:
         raise HTTPException(status_code=400, detail="Invalid transaction ID")
 
-    if not tx:
+    # Transactions without an offer came from an old route that anyone could call
+    if not tx or not tx.get("offer_id"):
         raise HTTPException(status_code=404, detail="Transaction not found")
 
     # Only completed transactions can be reviewed
@@ -49,9 +46,9 @@ def create_review(data: ReviewCreate):
     if reviewer_email != tx["buyer_email"]:
         raise HTTPException(status_code=403, detail="Only the buyer can leave a review")
 
-    # Buyer can only review seller
-    if reviewee_email != tx["seller_email"]:
-        raise HTTPException(status_code=400, detail="Buyer can only review the seller")
+    reviewee_email = tx["seller_email"]
+    if reviewer_email == reviewee_email:
+        raise HTTPException(status_code=400, detail="You cannot review yourself")
 
     # Prevent duplicate buyer review
     if tx.get("buyer_reviewed") is True:
@@ -112,18 +109,26 @@ def create_review(data: ReviewCreate):
 # Get reviews received by a user
 # -----------------------------
 @router.get("/user/{email}")
-def get_reviews_for_user(email: str):
+def get_reviews_for_user(email: str, viewer: dict = Depends(current_user)):
     email = email.strip().lower()
 
     data = list(reviews.find({"reviewee_email": email}).sort("created_at", -1))
+
+    # Show reviewers by name, never by email
+    reviewers = {
+        person["email"]: person.get("full_name")
+        for person in users.find(
+            {"email": {"$in": [r["reviewer_email"] for r in data]}},
+            {"email": 1, "full_name": 1},
+        )
+    }
 
     formatted = []
     for r in data:
         formatted.append({
             "id": str(r["_id"]),
             "transaction_id": r["transaction_id"],
-            "reviewer_email": r["reviewer_email"],
-            "reviewee_email": r["reviewee_email"],
+            "reviewer_name": reviewers.get(r["reviewer_email"]) or "IITGN user",
             "rating": r["rating"],
             "comment": r.get("comment", ""),
             "created_at": r["created_at"]

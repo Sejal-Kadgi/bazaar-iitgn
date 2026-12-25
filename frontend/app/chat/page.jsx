@@ -3,14 +3,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { ArrowLeft, Send, MessageCircle, ShoppingBag } from "lucide-react";
-
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
-const WS_BASE = process.env.NEXT_PUBLIC_WS_URL || "ws://127.0.0.1:8000";
+import { WS_BASE } from "@/lib/config";
+import { apiFetch, getToken } from "@/lib/api";
 
 export default function ChatPage() {
   const [conversationId, setConversationId] = useState("");
-  const [sellerEmail, setSellerEmail] = useState("");
-  const [buyerEmail, setBuyerEmail] = useState("");
+  const [otherEmail, setOtherEmail] = useState("");
+  const [myEmail, setMyEmail] = useState("");
   const [messages, setMessages] = useState([]);
   const [messageText, setMessageText] = useState("");
   const [loading, setLoading] = useState(true);
@@ -21,14 +20,14 @@ export default function ChatPage() {
     if (typeof window !== "undefined") {
       const params = new URLSearchParams(window.location.search);
       const conversation = params.get("conversationId") || "";
-      const seller = params.get("seller") || "";
-      const buyer = params.get("sender") || localStorage.getItem("userEmail") || "";
+      const other = params.get("with") || "";
+      const me = localStorage.getItem("userEmail") || "";
 
       setConversationId(conversation);
-      setSellerEmail(seller);
-      setBuyerEmail(buyer);
+      setOtherEmail(other);
+      setMyEmail(me);
 
-      if (conversation && seller && buyer) {
+      if (conversation && other && me) {
         fetchMessages(conversation);
         connectWebSocket(conversation);
       } else {
@@ -51,7 +50,7 @@ export default function ChatPage() {
 
   const fetchMessages = async (conversation) => {
     try {
-      const res = await fetch(`${API_BASE}/chat/conversation/${conversation}/messages`);
+      const res = await apiFetch(`/chat/conversation/${conversation}/messages`);
 
       if (!res.ok) {
         throw new Error("Failed to fetch messages");
@@ -76,12 +75,15 @@ export default function ChatPage() {
     const socket = new WebSocket(`${WS_BASE}/chat/ws/${conversation}`);
     socketRef.current = socket;
 
+    // Prove who we are before anything else is sent
     socket.onopen = () => {
-      console.log("✅ WebSocket connected");
+      socket.send(JSON.stringify({ type: "auth", token: getToken() }));
     };
 
     socket.onmessage = (event) => {
       const newMessage = JSON.parse(event.data);
+
+      if (newMessage.type === "ready") return;
 
       if (!newMessage.error) {
         setMessages((prev) => {
@@ -98,16 +100,12 @@ export default function ChatPage() {
           return [...prev, newMessage];
         });
       } else {
-        console.error("WebSocket error:", newMessage.error);
+        alert(newMessage.error);
       }
     };
 
     socket.onerror = (err) => {
       console.error("WebSocket connection error:", err);
-    };
-
-    socket.onclose = () => {
-      console.log("🔌 WebSocket disconnected");
     };
   }, []);
 
@@ -122,10 +120,7 @@ export default function ChatPage() {
 
     socketRef.current.send(
       JSON.stringify({
-        sender_email: buyerEmail,
-        receiver_email: sellerEmail,
         content: messageText,
-        message_type: "text",
       })
     );
 
@@ -143,13 +138,13 @@ export default function ChatPage() {
     );
   }
 
-  if (!conversationId || !sellerEmail || !buyerEmail) {
+  if (!conversationId || !otherEmail || !myEmail) {
     return (
       <div className="min-h-screen bg-slate-50 flex items-center justify-center">
         <div className="bg-white rounded-3xl border border-slate-200 shadow-sm p-10 text-center">
           <h2 className="text-2xl font-bold text-slate-900">Chat not available</h2>
           <p className="text-slate-500 mt-2">
-            Missing conversation or seller information.
+            Missing conversation information.
           </p>
           <Link
             href="/home"
@@ -192,8 +187,8 @@ export default function ChatPage() {
             </div>
 
             <div>
-              <h1 className="text-2xl font-bold text-slate-900">Chat with Seller</h1>
-              <p className="text-slate-500 text-sm">{sellerEmail}</p>
+              <h1 className="text-2xl font-bold text-slate-900">Chat</h1>
+              <p className="text-slate-500 text-sm">{otherEmail}</p>
               <p className="text-slate-400 text-xs mt-1">Conversation ID: {conversationId}</p>
             </div>
           </div>
@@ -203,7 +198,7 @@ export default function ChatPage() {
           <div className="flex-1 space-y-4 overflow-y-auto mb-6">
             {messages.length > 0 ? (
               messages.map((msg, index) => {
-                const isMine = msg.sender_email === buyerEmail;
+                const isMine = msg.sender_email === myEmail;
 
                 return (
                   <div
@@ -234,7 +229,7 @@ export default function ChatPage() {
                 <div>
                   <h3 className="text-xl font-bold text-slate-900">No messages yet</h3>
                   <p className="text-slate-500 mt-2">
-                    Start the conversation with the seller.
+                    Send the first message.
                   </p>
                 </div>
               </div>
@@ -248,6 +243,7 @@ export default function ChatPage() {
               value={messageText}
               onChange={(e) => setMessageText(e.target.value)}
               placeholder="Type your message..."
+              maxLength={2000}
               className="flex-1 px-4 py-3 rounded-2xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500 text-black"
               onKeyDown={(e) => {
                 if (e.key === "Enter") {

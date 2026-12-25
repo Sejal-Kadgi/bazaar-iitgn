@@ -1,13 +1,14 @@
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
+
+from auth import current_user, parse_id, require_self
 from database import notifications
-from bson import ObjectId
-from bson.errors import InvalidId
 
 router = APIRouter(prefix="/notifications", tags=["Notifications"])
 
 
 @router.get("/{user_email}")
-def get_notifications(user_email: str):
+def get_notifications(user_email: str, user: dict = Depends(current_user)):
+    user_email = require_self(user_email, user)
     data = list(
         notifications.find({"user_email": user_email}).sort("created_at", -1)
     )
@@ -20,14 +21,11 @@ def get_notifications(user_email: str):
 
 
 @router.put("/read/{notification_id}")
-def mark_notification_read(notification_id: str):
-    try:
-        obj_id = ObjectId(notification_id)
-    except InvalidId:
-        raise HTTPException(status_code=400, detail="Invalid notification id")
+def mark_notification_read(notification_id: str, user: dict = Depends(current_user)):
+    obj_id = parse_id(notification_id, "notification id")
 
     result = notifications.update_one(
-        {"_id": obj_id},
+        {"_id": obj_id, "user_email": user["email"]},
         {"$set": {"read": True}}
     )
 
@@ -38,7 +36,8 @@ def mark_notification_read(notification_id: str):
 
 
 @router.put("/read-all/{user_email}")
-def mark_all_notifications_read(user_email: str):
+def mark_all_notifications_read(user_email: str, user: dict = Depends(current_user)):
+    user_email = require_self(user_email, user)
     notifications.update_many(
         {"user_email": user_email, "read": False},
         {"$set": {"read": True}}

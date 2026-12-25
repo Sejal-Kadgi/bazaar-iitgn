@@ -1,157 +1,43 @@
-# from fastapi import APIRouter, HTTPException
-# from pydantic import BaseModel, EmailStr
-# from database import users
-# import bcrypt
-# from datetime import datetime
-
-# router = APIRouter(prefix="/auth", tags=["Auth"])
-
-
-# class UserSchema(BaseModel):
-#     email: EmailStr
-#     password: str
-
-
-# class FirebaseUserSchema(BaseModel):
-#     name: str = ""
-#     email: EmailStr
-#     photo: str = ""
-
-
-# def hash_password(password: str) -> str:
-#     return bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
-
-
-# def verify_password(password: str, hashed_password: str) -> bool:
-#     return bcrypt.checkpw(password.encode("utf-8"), hashed_password.encode("utf-8"))
-
-
-# @router.post("/register")
-# def register(user: UserSchema):
-#     email = user.email.strip().lower()
-#     password = user.password.strip()
-
-#     # Allow only IITGN emails
-#     if not email.endswith("@iitgn.ac.in"):
-#         raise HTTPException(status_code=400, detail="Only IITGN emails are allowed")
-
-#     # Password validation
-#     if len(password) < 6:
-#         raise HTTPException(status_code=400, detail="Password must be at least 6 characters long")
-
-#     if len(password.encode("utf-8")) > 72:
-#         raise HTTPException(status_code=400, detail="Password must be 72 characters or fewer")
-
-#     # Check if user exists
-#     if users.find_one({"email": email}):
-#         raise HTTPException(status_code=400, detail="User already exists")
-
-#     # Hash password
-#     hashed_password = hash_password(password)
-
-#     users.insert_one({
-#         "email": email,
-#         "password": hashed_password,
-#         "role": "user",
-#         "created_at": datetime.utcnow(),
-#         "completed_trades": 0,
-#         "reviews_received_count": 0,
-#         "average_rating": 0,
-#         "valid_reports_count": 0,
-#         "karma_score": 10
-#     })
-
-#     return {"message": "User registered successfully"}
-
-
-# @router.post("/login")
-# def login(user: UserSchema):
-#     email = user.email.strip().lower()
-#     password = user.password.strip()
-
-#     db_user = users.find_one({"email": email})
-
-#     if not db_user:
-#         raise HTTPException(status_code=401, detail="Invalid credentials")
-
-#     # If account was created with Google
-#     if not db_user.get("password"):
-#         raise HTTPException(
-#             status_code=401,
-#             detail="This account uses Google Sign-In. Please continue with Google."
-#         )
-
-#     # Verify password
-#     if not verify_password(password, db_user["password"]):
-#         raise HTTPException(status_code=401, detail="Invalid credentials")
-
-#     return {
-#         "message": "Login successful",
-#         "user": {
-#             "email": db_user["email"],
-#             "role": db_user.get("role", "user")
-#         }
-#     }
-
-
-# @router.post("/firebase-login")
-# def firebase_login(user: FirebaseUserSchema):
-#     email = user.email.strip().lower()
-
-#     # Allow only IITGN emails
-#     if not email.endswith("@iitgn.ac.in"):
-#         raise HTTPException(status_code=400, detail="Only IITGN emails are allowed")
-
-#     existing = users.find_one({"email": email})
-
-#     if not existing:
-#         users.insert_one({
-#             "name": user.name,
-#             "email": email,
-#             "photo": user.photo,
-#             "role": "user",
-#             "password": None,
-#             "auth_provider": "google",
-#             "created_at": datetime.utcnow(),
-#             "completed_trades": 0,
-#             "reviews_received_count": 0,
-#             "average_rating": 0,
-#             "valid_reports_count": 0,
-#             "karma_score": 10
-#         })
-
-#     return {
-#         "message": "Firebase login successful",
-#         "user": {
-#             "email": email,
-#             "role": "user"
-#         }
-#     }
-
-from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, EmailStr
-from database import users
-import bcrypt
+import time
+from collections import defaultdict, deque
 from datetime import datetime
+
+import bcrypt
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, EmailStr, Field
+
+from auth import (
+    create_session,
+    current_user,
+    is_allowed_email,
+    role_of,
+    verify_google_login,
+)
+from database import users
 
 router = APIRouter(prefix="/auth", tags=["Auth"])
 
-# Use placeholder admin emails (replace later if needed)
-ADMIN_EMAILS = [
-    "admin1@iitgn.ac.in",
-    "admin2@iitgn.ac.in"
-]
+MAX_FAILED_LOGINS = 10
+FAILED_LOGIN_WINDOW = 15 * 60  # seconds
+MAX_TRACKED_EMAILS = 10_000
+failed_logins: dict[str, deque] = defaultdict(deque)
+
+# Compared when an account has no usable password, so timing gives nothing away.
+UNUSED_HASH = bcrypt.hashpw(b"unused", bcrypt.gensalt()).decode()
 
 
-class UserSchema(BaseModel):
+class LoginSchema(BaseModel):
     email: EmailStr
-    password: str
+    password: str = Field(max_length=200)
 
 
-class FirebaseUserSchema(BaseModel):
-    name: str = ""
-    email: EmailStr
-    photo: str = ""
+class GoogleLoginSchema(BaseModel):
+    id_token: str = Field(min_length=1, max_length=5000)
+
+
+class SetPasswordSchema(BaseModel):
+    new_password: str = Field(max_length=200)
+    current_password: str = Field("", max_length=200)
 
 
 def hash_password(password: str) -> str:
@@ -159,201 +45,168 @@ def hash_password(password: str) -> str:
 
 
 def verify_password(password: str, hashed_password: str) -> bool:
-    return bcrypt.checkpw(password.encode("utf-8"), hashed_password.encode("utf-8"))
+    try:
+        return bcrypt.checkpw(password.encode("utf-8"), hashed_password.encode("utf-8"))
+    except ValueError:
+        return False
 
 
-@router.post("/register")
-def register(user: UserSchema):
-    email = user.email.strip().lower()
-    password = user.password.strip()
+def has_usable_password(user: dict) -> bool:
+    """Only passwords set after Google confirmed the email are accepted.
 
-    # Only IITGN emails
-    if not email.endswith("@iitgn.ac.in"):
-        raise HTTPException(status_code=400, detail="Only IITGN emails are allowed")
+    Older versions let anyone set a password for any address.
+    """
+    return bool(user.get("password") and user.get("password_verified"))
 
-    # Password validation
-    if len(password) < 6:
-        raise HTTPException(status_code=400, detail="Password must be at least 6 characters long")
 
-    if len(password.encode("utf-8")) > 72:
-        raise HTTPException(status_code=400, detail="Password must be 72 characters or fewer")
+def session_response(message: str, user: dict, method: str) -> dict:
+    return {
+        "message": message,
+        "token": create_session(user, method),
+        "user": {
+            "email": user["email"],
+            "role": role_of(user),
+            "auth_provider": user.get("auth_provider", "google"),
+            "has_password": has_usable_password(user),
+        },
+    }
+
+
+def check_login_limit(email: str):
+    attempts = failed_logins.get(email)
+    while attempts and attempts[0] < time.monotonic() - FAILED_LOGIN_WINDOW:
+        attempts.popleft()
+    if attempts and len(attempts) >= MAX_FAILED_LOGINS:
+        raise HTTPException(
+            429, "Too many attempts. Try again in 15 minutes or continue with Google."
+        )
+
+
+def record_failed_login(email: str):
+    if len(failed_logins) >= MAX_TRACKED_EMAILS:
+        failed_logins.clear()
+    failed_logins[email].append(time.monotonic())
+
+
+@router.post("/login")
+def login(data: LoginSchema):
+    email = data.email.strip().lower()
+    check_login_limit(email)
+
+    user = users.find_one({"email": email})
+    usable = bool(user and has_usable_password(user))
+    matches = verify_password(
+        data.password.strip(), user["password"] if usable else UNUSED_HASH
+    )
+
+    if not (usable and matches):
+        record_failed_login(email)
+        raise HTTPException(
+            401,
+            "Incorrect email or password. If you have not set a password yet, "
+            "continue with Google and add one from your profile.",
+        )
+
+    failed_logins.pop(email, None)
+    if not is_allowed_email(email):
+        raise HTTPException(403, "Only IITGN emails are allowed")
+    if user.get("banned"):
+        raise HTTPException(403, "This account has been suspended")
+    return session_response("Login successful", user, "password")
+
+
+@router.post("/firebase-login")
+def firebase_login(data: GoogleLoginSchema):
+    claims = verify_google_login(data.id_token)
+    email = str(claims.get("email", "")).strip().lower()
+
+    if not email or claims.get("email_verified") is not True:
+        raise HTTPException(403, "Google has not verified this email address")
+    if not is_allowed_email(email):
+        raise HTTPException(403, "Only IITGN emails are allowed")
+
+    now = datetime.utcnow()
+    name = str(claims.get("name") or "").strip()[:100]
+    photo = str(claims.get("picture") or "").strip()[:500]
 
     existing = users.find_one({"email": email})
+    if existing and existing.get("banned"):
+        raise HTTPException(403, "This account has been suspended")
 
-    # If user already exists
+    changes = {"email_verified": True, "google_linked": True, "updated_at": now}
+    if photo:
+        changes["photo"] = photo
     if existing:
-        # If it is a Google-only account, allow setting password (upgrade to both)
-        if existing.get("password") in [None, ""] and existing.get("auth_provider") in ["google", "both"]:
-            hashed_password = hash_password(password)
+        if name and not existing.get("full_name"):
+            changes["full_name"] = name
+        changes["auth_provider"] = "both" if existing.get("password") else "google"
 
-            users.update_one(
-                {"email": email},
-                {
-                    "$set": {
-                        "password": hashed_password,
-                        "auth_provider": "both",
-                        "updated_at": datetime.utcnow()
-                    }
-                }
-            )
-
-            return {
-                "message": "Password added successfully. You can now log in with email/password and Google."
-            }
-
-        raise HTTPException(status_code=400, detail="User already exists")
-
-    role = "admin" if email in ADMIN_EMAILS else "user"
-    hashed_password = hash_password(password)
-
-    users.insert_one({
-        "email": email,
-        "password": hashed_password,
-        "role": role,
-
-        # Auth info
-        "auth_provider": "local",
-        "google_linked": False,
-
-        # Profile defaults
-        "full_name": "",
-        "photo": "",
+    new_account = {
+        "password": None,
+        "role": "user",
+        "auth_provider": "google",
+        "full_name": name,
+        "photo": photo,
         "phone": "",
         "hostel": "",
-
-        # Metadata
-        "created_at": datetime.utcnow(),
-        "updated_at": datetime.utcnow(),
-
-        # Trust / reputation defaults
+        "banned": False,
+        "created_at": now,
         "completed_trades": 0,
         "reviews_received_count": 0,
         "average_rating": 0,
         "valid_reports_count": 0,
-        "karma_score": 10
-    })
-
-    return {"message": "User registered successfully"}
-
-
-@router.post("/login")
-def login(user: UserSchema):
-    email = user.email.strip().lower()
-    password = user.password.strip()
-
-    db_user = users.find_one({"email": email})
-
-    if not db_user:
-        raise HTTPException(status_code=401, detail="No account found. Please sign up first.")
-
-    # If Google-only account
-    if not db_user.get("password"):
-        raise HTTPException(
-            status_code=401,
-            detail="This account uses Google Sign-In. Please continue with Google or add a password via signup."
-        )
-
-    if not verify_password(password, db_user["password"]):
-        raise HTTPException(status_code=401, detail="Invalid credentials")
-
-    return {
-        "message": "Login successful",
-        "user": {
-            "email": db_user["email"],
-            "role": db_user.get("role", "user"),
-            "auth_provider": db_user.get("auth_provider", "local")
-        }
+        "karma_score": 10,
     }
-
-
-@router.post("/firebase-login")
-def firebase_login(user: FirebaseUserSchema):
-    email = user.email.strip().lower()
-    name = user.name.strip()
-    photo = user.photo.strip()
-
-    # Only IITGN emails
-    if not email.endswith("@iitgn.ac.in"):
-        raise HTTPException(status_code=400, detail="Only IITGN emails are allowed")
-
-    role = "admin" if email in ADMIN_EMAILS else "user"
-    existing = users.find_one({"email": email})
-
-    # If user does not exist -> create Google account
-    if not existing:
-        users.insert_one({
-            "email": email,
-            "password": None,
-            "role": role,
-
-            # Auth info
-            "auth_provider": "google",
-            "google_linked": True,
-
-            # Profile
-            "full_name": name,
-            "photo": photo,
-            "phone": "",
-            "hostel": "",
-
-            # Metadata
-            "created_at": datetime.utcnow(),
-            "updated_at": datetime.utcnow(),
-
-            # Trust / reputation defaults
-            "completed_trades": 0,
-            "reviews_received_count": 0,
-            "average_rating": 0,
-            "valid_reports_count": 0,
-            "karma_score": 10
-        })
-
-        return {
-            "message": "Google login successful",
-            "user": {
-                "email": email,
-                "role": role,
-                "auth_provider": "google"
-            }
-        }
-
-    # If user exists and was local-only -> link Google
-    update_data = {
-        "role": role,
-        "updated_at": datetime.utcnow()
-    }
-
-    # Update profile fields if provided
-    if name and not existing.get("full_name"):
-        update_data["full_name"] = name
-
-    if photo:
-        update_data["photo"] = photo
-
-    current_provider = existing.get("auth_provider", "local")
-
-    if current_provider == "local":
-        update_data["auth_provider"] = "both"
-        update_data["google_linked"] = True
-    elif current_provider == "google":
-        update_data["auth_provider"] = "google"
-        update_data["google_linked"] = True
-    elif current_provider == "both":
-        update_data["auth_provider"] = "both"
-        update_data["google_linked"] = True
-
     users.update_one(
         {"email": email},
-        {"$set": update_data}
+        {
+            "$set": changes,
+            "$setOnInsert": {k: v for k, v in new_account.items() if k not in changes},
+        },
+        upsert=True,
+    )
+    return session_response(
+        "Google login successful", users.find_one({"email": email}), "google"
     )
 
-    updated_user = users.find_one({"email": email})
 
+@router.get("/me")
+def me(user: dict = Depends(current_user)):
     return {
-        "message": "Google login successful",
-        "user": {
-            "email": email,
-            "role": updated_user.get("role", "user"),
-            "auth_provider": updated_user.get("auth_provider", "google")
-        }
+        "email": user["email"],
+        "role": role_of(user),
+        "has_password": has_usable_password(user),
     }
+
+
+@router.post("/set-password")
+def set_password(data: SetPasswordSchema, user: dict = Depends(current_user)):
+    """Add or change a password. Signs out every other session."""
+    password = data.new_password.strip()
+    if len(password) < 8:
+        raise HTTPException(400, "Password must be at least 8 characters long")
+    if len(password.encode("utf-8")) > 72:
+        raise HTTPException(400, "Password must be 72 characters or fewer")
+
+    # A Google session already proves ownership; a password session must confirm it.
+    if user["login_method"] != "google":
+        check_login_limit(user["email"])
+        if not verify_password(data.current_password.strip(), user.get("password") or ""):
+            record_failed_login(user["email"])
+            raise HTTPException(400, "Current password is incorrect")
+
+    users.update_one(
+        {"email": user["email"]},
+        {
+            "$set": {
+                "password": hash_password(password),
+                "password_verified": True,
+                "auth_provider": "both",
+                "updated_at": datetime.utcnow(),
+            },
+            "$inc": {"session_version": 1},
+        },
+    )
+    failed_logins.pop(user["email"], None)
+    updated = users.find_one({"email": user["email"]})
+    return session_response("Password saved", updated, user["login_method"])

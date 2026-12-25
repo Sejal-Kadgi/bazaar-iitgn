@@ -20,8 +20,7 @@ import {
   MapPin,
   MessageCircle,
 } from "lucide-react";
-
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+import { apiFetch } from "@/lib/api";
 
 const categories = [
   { name: "Books", icon: BookOpen },
@@ -80,7 +79,7 @@ export default function HomePage() {
 
   const fetchListings = async () => {
     try {
-      const res = await fetch(`${API_BASE}/listings/`);
+      const res = await apiFetch(`/listings/`);
       if (!res.ok) {
         throw new Error("Failed to fetch listings");
       }
@@ -117,7 +116,7 @@ export default function HomePage() {
 
   const fetchWatchlist = async (email) => {
     try {
-      const res = await fetch(`${API_BASE}/user/watchlist/${email}`);
+      const res = await apiFetch(`/watchlist/${encodeURIComponent(email)}`);
       if (!res.ok) {
         throw new Error("Failed to fetch watchlist");
       }
@@ -142,16 +141,10 @@ export default function HomePage() {
 
     try {
       if (isAlreadySaved) {
-        const res = await fetch(`${API_BASE}/watchlist/remove`, {
-          method: "DELETE",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            user_email: userEmail,
-            listing_id: itemId,
-          }),
-        });
+        const res = await apiFetch(
+          `/watchlist/remove?listing_id=${encodeURIComponent(itemId)}`,
+          { method: "DELETE" }
+        );
 
         if (!res.ok) {
           throw new Error("Failed to remove from watchlist");
@@ -159,13 +152,12 @@ export default function HomePage() {
 
         setSavedItems((prev) => prev.filter((id) => id !== itemId));
       } else {
-        const res = await fetch(`${API_BASE}/watchlist/add`, {
+        const res = await apiFetch(`/watchlist/add`, {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
           },
           body: JSON.stringify({
-            user_email: userEmail,
             listing_id: itemId,
           }),
         });
@@ -187,7 +179,7 @@ export default function HomePage() {
       const seller_email = item.owner_email;
 
       if (!buyer_email) {
-        alert("Please login first");
+        router.push("/login");
         return;
       }
 
@@ -201,15 +193,13 @@ export default function HomePage() {
         return;
       }
 
-      const res = await fetch(`${API_BASE}/chat/conversation`, {
+      const res = await apiFetch(`/chat/conversation`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
           listing_id: item.id,
-          buyer_email,
-          seller_email,
         }),
       });
 
@@ -222,9 +212,7 @@ export default function HomePage() {
       const conversationId = data.conversation._id;
 
       router.push(
-        `/chat?conversationId=${conversationId}&sender=${encodeURIComponent(
-          buyer_email
-        )}&seller=${encodeURIComponent(seller_email)}`
+        `/chat?conversationId=${conversationId}&with=${encodeURIComponent(seller_email)}`
       );
     } catch (error) {
       console.error("Error starting chat:", error);

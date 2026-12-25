@@ -14,8 +14,7 @@ import {
   Recycle,
   MapPin,
 } from "lucide-react";
-
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
+import { apiFetch, errorMessage, saveSession } from "@/lib/api";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -37,7 +36,7 @@ export default function LoginPage() {
     e.preventDefault();
 
     try {
-      const res = await fetch(`${API_BASE}/auth/login`, {
+      const res = await apiFetch(`/auth/login`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -51,13 +50,12 @@ export default function LoginPage() {
       const data = await res.json();
 
       if (!res.ok) {
-        alert(data.detail || "Login failed");
+        alert(errorMessage(data, "Login failed"));
         return;
       }
 
       // Store user info
-      localStorage.setItem("userEmail", data.user.email);
-      localStorage.setItem("userRole", data.user.role);
+      saveSession(data);
 
       // Redirect to home
       window.location.href = "/home";
@@ -67,44 +65,35 @@ export default function LoginPage() {
     }
   };
 
-  // Google Login with IITGN domain check + backend role sync
+  // Google Login with IITGN checked by the backend
   const handleGoogleLogin = async () => {
     try {
       const result = await signInWithPopup(auth, googleProvider);
-      const user = result.user;
-      const email = (user.email || "").toLowerCase().trim();
-
-      // Allow ONLY verified IITGN emails
-      if (!user.emailVerified || !email.endsWith("@iitgn.ac.in")) {
-        await signOut(auth);
-        alert("Only verified IITGN email accounts are allowed.");
-        return;
-      }
+      // The backend checks this proof with Google before logging anyone in
+      const idToken = await result.user.getIdToken();
 
       // Sync user to backend and get correct role
       try {
-        const res = await fetch(`${API_BASE}/auth/firebase-login`, {
+        const res = await apiFetch(`/auth/firebase-login`, {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
           },
           body: JSON.stringify({
-            name: user.displayName || "",
-            email: email,
-            photo: user.photoURL || "",
+            id_token: idToken,
           }),
         });
 
         const data = await res.json();
 
         if (!res.ok) {
-          alert(data.detail || "Firebase login failed");
+          await signOut(auth);
+          alert(errorMessage(data, "Google login failed"));
           return;
         }
 
         // Store user info locally
-        localStorage.setItem("userEmail", data.user.email);
-        localStorage.setItem("userRole", data.user.role);
+        saveSession(data);
       } catch (backendErr) {
         console.error("Backend sync failed:", backendErr);
         alert("Backend sync failed");
@@ -242,10 +231,8 @@ export default function LoginPage() {
             </form>
 
             <p className="text-center text-sm text-slate-500 mt-6">
-              Don&apos;t have an account?{" "}
-              <Link href="/login" className="text-blue-600 font-medium hover:underline">
-                Sign up
-              </Link>
+              New here, or no password yet? Continue with Google first. You can
+              then set a password from your profile.
             </p>
           </div>
         </div>
