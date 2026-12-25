@@ -221,3 +221,12 @@ def test_live_chat_refuses_other_websites(api, chat):
     with pytest.raises(WebSocketDisconnect):
         with api.websocket_connect(f"/chat/ws/{chat}", headers={"origin": "https://evil.example"}):
             pass
+
+
+def test_profile_counts(api, people, listing_id):
+    api.post("/watchlist/add", json={"listing_id": listing_id}, headers=people["buyer"])
+    api.post("/offers/create", json={"listing_id": listing_id, "offer_price": 5}, headers=people["buyer"])
+    own = api.get("/user/profile/buyer@iitgn.ac.in", headers=people["buyer"]).json()
+    seen = api.get("/user/profile/seller@iitgn.ac.in", headers=people["buyer"]).json()
+    assert own["stats"] == {"listings": 0, "offers": 1, "watchlist": 1, "alerts": 0}
+    assert seen["stats"] == {"listings": 1}

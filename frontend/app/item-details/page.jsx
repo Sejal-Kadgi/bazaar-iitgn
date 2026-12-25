@@ -68,7 +68,13 @@ export default function ItemDetailsPage() {
     }
   }, []);
 
+  // Loads the listing first so it can be shown at once. Everything else is
+  // requested at the same time instead of one after another.
   const fetchListingDetails = async (id, email) => {
+    const personalDetails = email
+      ? [fetchSavedState(id, email), fetchMyOffer(id, email)]
+      : [];
+
     try {
       const listingRes = await apiFetch(`/listings/${id}`);
       if (!listingRes.ok) throw new Error("Failed to fetch listing");
@@ -79,104 +85,65 @@ export default function ItemDetailsPage() {
       if (listingData.images && listingData.images.length > 0) {
         setSelectedImage(listingData.images[0]);
       }
+      setLoading(false);
 
       // Seller details are only shown to people who are logged in
-      if (!email || !listingData.owner_email) return;
-
-      const sellerRes = await apiFetch(
-        `/user/profile/${encodeURIComponent(listingData.owner_email)}`
-      );
-      if (sellerRes.ok) {
-        const sellerData = await sellerRes.json();
-        setSeller(sellerData);
-      }
-
-      // Fetch seller reviews
-      const reviewsRes = await apiFetch(
-        `/reviews/user/${encodeURIComponent(listingData.owner_email)}`
-      );
-
-      if (reviewsRes.ok) {
-        const reviewsData = await reviewsRes.json();
-        const reviewsList = reviewsData.reviews || [];
-        setSellerReviews(reviewsList.slice(0, 3));
-        setSellerReviewsCount(reviewsData.count || 0);
-
-        if (reviewsList.length > 0) {
-          const avg =
-            reviewsList.reduce((sum, r) => sum + (r.rating || 0), 0) /
-            reviewsList.length;
-          setSellerRating(Number(avg.toFixed(1)));
-        } else {
-          setSellerRating(0);
-        }
-      } else {
-        setSellerReviews([]);
-        setSellerReviewsCount(0);
-        setSellerRating(0);
-      }
-
-      if (email) {
-        const watchlistRes = await apiFetch(
-          `/watchlist/${encodeURIComponent(email)}`
-        );
-
-        if (watchlistRes.ok) {
-          const watchlistData = await watchlistRes.json();
-
-          const alreadySaved = watchlistData.some(
-            (item) => (item.id || item._id) === id
-          );
-          setIsSaved(alreadySaved);
-        }
-
-        const offersRes = await apiFetch(
-          `/offers/buyer/${encodeURIComponent(email)}`
-        );
-
-        if (offersRes.ok) {
-          const offersData = await offersRes.json();
-
-          const matchedOffer = offersData.find((offer) => offer.listing_id === id);
-
-          if (matchedOffer) {
-            setMyOffer(matchedOffer);
-
-            if ((matchedOffer.status || "").toLowerCase() === "completed") {
-              try {
-                const txRes = await apiFetch(
-                  `/transactions/by-offer/${matchedOffer.id}`
-                );
-
-                if (txRes.ok) {
-                  const txData = await txRes.json();
-                  setTransactionId(txData.id);
-                  setBuyerReviewed(txData.buyer_reviewed || false);
-                } else {
-                  setTransactionId(null);
-                  setBuyerReviewed(false);
-                }
-              } catch (err) {
-                console.error("Error fetching transaction:", err);
-                setTransactionId(null);
-                setBuyerReviewed(false);
-              }
-            } else {
-              setTransactionId(null);
-              setBuyerReviewed(false);
-            }
-          } else {
-            setMyOffer(null);
-            setTransactionId(null);
-            setBuyerReviewed(false);
-          }
-        }
-      }
+      const owner = email ? listingData.owner_email : "";
+      await Promise.all([
+        ...personalDetails,
+        ...(owner ? [fetchSeller(owner), fetchSellerReviews(owner)] : []),
+      ]);
     } catch (error) {
       console.error("Error fetching item details:", error);
     } finally {
       setLoading(false);
     }
+  };
+
+  // Returns the data, or null if this part could not be loaded.
+  const fetchPart = async (path) => {
+    try {
+      const res = await apiFetch(path);
+      return res.ok ? await res.json() : null;
+    } catch (error) {
+      console.error(`Error fetching ${path}:`, error);
+      return null;
+    }
+  };
+
+  const fetchSeller = async (owner) => {
+    const data = await fetchPart(`/user/profile/${encodeURIComponent(owner)}`);
+    if (data) setSeller(data);
+  };
+
+  const fetchSellerReviews = async (owner) => {
+    const data = await fetchPart(`/reviews/user/${encodeURIComponent(owner)}`);
+    const list = data?.reviews || [];
+    const total = list.reduce((sum, review) => sum + (review.rating || 0), 0);
+
+    setSellerReviews(list.slice(0, 3));
+    setSellerReviewsCount(data?.count || 0);
+    setSellerRating(list.length > 0 ? Number((total / list.length).toFixed(1)) : 0);
+  };
+
+  const fetchSavedState = async (id, email) => {
+    const data = await fetchPart(`/watchlist/${encodeURIComponent(email)}`);
+    if (data) setIsSaved(data.some((item) => (item.id || item._id) === id));
+  };
+
+  const fetchMyOffer = async (id, email) => {
+    const data = await fetchPart(`/offers/buyer/${encodeURIComponent(email)}`);
+    if (!data) return;
+
+    const offer = data.find((item) => item.listing_id === id) || null;
+    setMyOffer(offer);
+
+    const isCompleted = (offer?.status || "").toLowerCase() === "completed";
+    const deal = isCompleted
+      ? await fetchPart(`/transactions/by-offer/${offer.id}`)
+      : null;
+    setTransactionId(deal?.id || null);
+    setBuyerReviewed(deal?.buyer_reviewed || false);
   };
 
   const handleToggleSave = async () => {

@@ -1,3 +1,5 @@
+from concurrent.futures import ThreadPoolExecutor
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -8,6 +10,7 @@ from database import users, listings, offers, watchlist, notifications
 from datetime import datetime
 
 router = APIRouter(prefix="/user", tags=["User"])
+count_pool = ThreadPoolExecutor(max_workers=10)
 
 
 # =========================
@@ -34,31 +37,32 @@ def get_trust_label(score: int):
 @router.get("/profile/{email}")
 def profile(email: str, viewer: dict = Depends(current_user)):
     email = email.strip().lower()
-    user = users.find_one({"email": email})
+    is_self = viewer["email"] == email
+    user = viewer if is_self else users.find_one({"email": email})
 
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
 
-    # -----------------------------
-    # Basic stats
-    # -----------------------------
-    listings_count = listings.count_documents({"owner_email": email})
-    offers_count = offers.count_documents({"buyer_email": email})
-    watchlist_count = watchlist.count_documents({"user_email": email})
-    alerts_count = notifications.count_documents({"user_email": email})
+    # Count together instead of one by one, because each count waits on the network.
+    # Successful trades are offers that were accepted or completed.
+    counts = {
+        "listings": (listings, {"owner_email": email}),
+        "trades": (offers, {
+            "$or": [{"buyer_email": email}, {"seller_email": email}],
+            "status": {"$in": ["accepted", "completed"]},
+        }),
+    }
+    if is_self:
+        counts["offers"] = (offers, {"buyer_email": email})
+        counts["watchlist"] = (watchlist, {"user_email": email})
+        counts["alerts"] = (notifications, {"user_email": email})
 
-    # -----------------------------
-    # Successful trades
-    # Assumes offers collection has:
-    # buyer_email, seller_email, status
-    # successful = accepted or completed
-    # -----------------------------
-    successful_trades = offers.count_documents({
-        "$or": [
-            {"buyer_email": email, "status": {"$in": ["accepted", "completed"]}},
-            {"seller_email": email, "status": {"$in": ["accepted", "completed"]}}
-        ]
-    })
+    pending = {
+        name: count_pool.submit(collection.count_documents, query)
+        for name, (collection, query) in counts.items()
+    }
+    stats = {name: result.result() for name, result in pending.items()}
+    successful_trades = stats.pop("trades")
 
     # -----------------------------
     # Account age calculation
@@ -115,9 +119,9 @@ def profile(email: str, viewer: dict = Depends(current_user)):
         # Keep old field also (optional, for compatibility)
         "karma_score": karma_score,
 
-        "stats": {"listings": listings_count},
+        "stats": stats,
     }
-    if viewer["email"] != email:
+    if not is_self:
         return public_profile
 
     # Private details are only for the person themselves
@@ -127,12 +131,6 @@ def profile(email: str, viewer: dict = Depends(current_user)):
         "phone": user.get("phone", ""),
         "hostel": user.get("hostel", ""),
         "has_password": has_usable_password(user),
-        "stats": {
-            "listings": listings_count,
-            "offers": offers_count,
-            "watchlist": watchlist_count,
-            "alerts": alerts_count,
-        }
     }
 
 
