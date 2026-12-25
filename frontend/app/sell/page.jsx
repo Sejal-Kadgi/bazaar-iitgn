@@ -14,7 +14,7 @@ import {
   Package,
   CheckCircle,
 } from "lucide-react";
-import { API_BASE } from "@/lib/config";
+import { apiFetch, errorMessage } from "@/lib/api";
 
 function SellPageContent() {
   const router = useRouter();
@@ -61,7 +61,7 @@ function SellPageContent() {
     try {
       setIsLoadingEditData(true);
 
-      const res = await fetch(`${API_BASE}/listings/${listingId}`);
+      const res = await apiFetch(`/listings/${listingId}`);
       const data = await res.json();
 
       if (!res.ok) {
@@ -114,7 +114,7 @@ function SellPageContent() {
     const uploadFormData = new FormData();
     uploadFormData.append("file", selectedFile);
 
-    const res = await fetch(`${API_BASE}/listings/upload-image`, {
+    const res = await apiFetch(`/listings/upload-image`, {
       method: "POST",
       body: uploadFormData,
     });
@@ -158,7 +158,6 @@ function SellPageContent() {
         hostel: formData.hostel.trim(),
         description: formData.description.trim(),
         contact: formData.contact.trim(),
-        owner_email: ownerEmail,
         images: finalImages,
         tags: formData.tags
           .split(",")
@@ -170,7 +169,7 @@ function SellPageContent() {
 
       if (editId) {
         // EDIT MODE
-        res = await fetch(`${API_BASE}/listings/${editId}`, {
+        res = await apiFetch(`/listings/${editId}`, {
           method: "PUT",
           headers: {
             "Content-Type": "application/json",
@@ -179,7 +178,7 @@ function SellPageContent() {
         });
       } else {
         // CREATE MODE
-        res = await fetch(`${API_BASE}/listings/`, {
+        res = await apiFetch(`/listings/`, {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
@@ -192,9 +191,10 @@ function SellPageContent() {
 
       if (!res.ok) {
         throw new Error(
-          data?.detail ||
-            data?.message ||
-            (editId ? "Failed to update listing" : "Failed to create listing")
+          errorMessage(
+            data,
+            editId ? "Failed to update listing" : "Failed to create listing"
+          )
         );
       }
 
@@ -464,12 +464,12 @@ function SellPageContent() {
                       {selectedFileName ? selectedFileName : "Click to upload image"}
                     </p>
                     <p className="text-sm text-slate-500 mt-1">
-                      PNG, JPG up to 5MB
+                      PNG, JPG or WebP up to 5MB
                     </p>
                     <input
                       type="file"
                       className="hidden"
-                      accept="image/png, image/jpeg, image/jpg"
+                      accept="image/png, image/jpeg, image/webp"
                       onChange={handleFileChange}
                     />
                   </label>
