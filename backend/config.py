@@ -22,6 +22,26 @@ def parse_origins(value: str) -> list[str]:
     return [origin.strip().rstrip("/") for origin in value.split(",") if origin.strip()]
 
 
+def parse_emails(value: str) -> frozenset[str]:
+    """Turn a comma-separated list of emails into a clean set."""
+    return frozenset(e.strip().lower() for e in value.split(",") if e.strip())
+
+
+def require_secret(name: str) -> str:
+    value = require_env(name)
+    if len(value) < 32:
+        raise RuntimeError(f"{name} must be at least 32 characters long.")
+    return value
+
+
 MONGO_URI = require_env("MONGO_URI")
 MONGO_DB_NAME = os.getenv("MONGO_DB_NAME", "").strip() or "bazaar"
 ALLOWED_ORIGINS = parse_origins(os.getenv("ALLOWED_ORIGINS", "") or DEFAULT_ALLOWED_ORIGINS)
+
+# Signs login sessions. Changing it logs everyone out.
+SESSION_SECRET = require_secret("SESSION_SECRET")
+FIREBASE_PROJECT_ID = require_env("FIREBASE_PROJECT_ID")
+
+ALLOWED_EMAIL_DOMAIN = "@iitgn.ac.in"
+# Admins may use an address outside the campus domain.
+ADMIN_EMAILS = parse_emails(os.getenv("ADMIN_EMAILS", ""))
