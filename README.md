@@ -35,6 +35,7 @@ The idea behind this project is to make it easier for students to find second-ha
 
 * Python
 * FastAPI
+* Google sign-in through Firebase, plus passwords (bcrypt) and signed login sessions (JWT)
 * MongoDB
 * Cloudinary (image storage)
 * REST APIs
@@ -57,6 +58,8 @@ uvicorn main:app --reload
 ```
 
 Fill in `.env` before starting the server. Then open http://localhost:8000/health. It shows `{"status":"ok"}` when the database is reachable.
+
+`MONGO_URI`, `SESSION_SECRET` and `FIREBASE_PROJECT_ID` are required. The server will not start without them.
 
 Use `MONGO_DB_NAME=bazaar_dev` for development, so that testing never changes the original data in `bazaar`.
 
@@ -94,12 +97,22 @@ To see a read-only summary of a database, set `MONGO_DB_NAME` to it in `.env` an
 python -m scripts.check_data
 ```
 
+### Logging in
+
+* **First time:** continue with Google. This proves that the email address is yours.
+* **Password:** set one from your profile, then use either method. Changing it signs out every other session.
+* **Older accounts:** passwords set before this change are not accepted, because they were never tied to a confirmed email. Continue with Google once and set a new one. Listings, offers and chats are kept.
+* **Who can join:** `@iitgn.ac.in` addresses, and the addresses in `ADMIN_EMAILS`.
+* **Admins:** the addresses in `ADMIN_EMAILS` (separate them with commas), and anyone an admin promotes. Admin roles saved by older versions are ignored.
+
 ### Deployment settings
 
 | Where | Settings |
 |---|---|
-| Backend | `MONGO_URI`, `MONGO_DB_NAME=bazaar`, `ALLOWED_ORIGINS` (the exact frontend address), the three `CLOUDINARY_` values, and `PYTHON_VERSION=3.11.9` |
+| Backend | `MONGO_URI`, `MONGO_DB_NAME=bazaar`, `SESSION_SECRET`, `FIREBASE_PROJECT_ID`, `ADMIN_EMAILS`, `ALLOWED_ORIGINS` (the exact frontend address), the three `CLOUDINARY_` values, and `PYTHON_VERSION=3.11.9` |
 | Frontend | Every variable in `frontend/.env.example`, using `https://` and `wss://` addresses |
+
+Deploy the backend and frontend together. An older frontend cannot log in to this backend.
 
 ---
 
