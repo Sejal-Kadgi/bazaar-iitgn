@@ -10,7 +10,6 @@ import {
   Phone,
   Building2,
   ShieldCheck,
-  Bell,
   LogOut,
   Pencil,
   Package,
@@ -381,7 +380,7 @@ export default function ProfilePage() {
                 <p className="text-sm text-slate-500 mb-2">Phone</p>
                 <p className="font-semibold text-slate-900 flex items-center gap-2">
                   <Phone className="w-4 h-4 text-blue-600" />
-                  {profileData.phone || "+91 98765 43210"}
+                  {profileData.phone || "Not added"}
                 </p>
               </div>
 
@@ -389,7 +388,7 @@ export default function ProfilePage() {
                 <p className="text-sm text-slate-500 mb-2">Hostel / Pickup Area</p>
                 <p className="font-semibold text-slate-900 flex items-center gap-2">
                   <Building2 className="w-4 h-4 text-blue-600" />
-                  {profileData.hostel || "A-Block Hostel"}
+                  {profileData.hostel || "Not added"}
                 </p>
               </div>
             </div>
@@ -454,39 +453,8 @@ export default function ProfilePage() {
           </div>
         </div>
 
-        {/* Preferences + Actions */}
-        <div className="grid md:grid-cols-2 gap-6 mt-8">
-          {/* Notifications */}
-          <div className="bg-white rounded-3xl border border-slate-200 shadow-sm p-6">
-            <h2 className="text-2xl font-bold text-slate-900 mb-5">Notification Preferences</h2>
-
-            <div className="space-y-4">
-              <label className="flex items-center justify-between bg-slate-50 rounded-2xl p-4 border border-slate-200">
-                <div className="flex items-center gap-3">
-                  <Bell className="w-5 h-5 text-blue-600" />
-                  <span className="font-medium text-slate-800">Price Drop Alerts</span>
-                </div>
-                <input type="checkbox" defaultChecked className="w-5 h-5" />
-              </label>
-
-              <label className="flex items-center justify-between bg-slate-50 rounded-2xl p-4 border border-slate-200">
-                <div className="flex items-center gap-3">
-                  <Bell className="w-5 h-5 text-blue-600" />
-                  <span className="font-medium text-slate-800">Offer Updates</span>
-                </div>
-                <input type="checkbox" defaultChecked className="w-5 h-5" />
-              </label>
-
-              <label className="flex items-center justify-between bg-slate-50 rounded-2xl p-4 border border-slate-200">
-                <div className="flex items-center gap-3">
-                  <Bell className="w-5 h-5 text-blue-600" />
-                  <span className="font-medium text-slate-800">Listing Status Changes</span>
-                </div>
-                <input type="checkbox" className="w-5 h-5" />
-              </label>
-            </div>
-          </div>
-
+        {/* Actions */}
+        <div className="grid gap-6 mt-8">
           {/* Account Actions */}
           <div className="bg-white rounded-3xl border border-slate-200 shadow-sm p-6">
             <h2 className="text-2xl font-bold text-slate-900 mb-5">Account Actions</h2>
@@ -497,10 +465,6 @@ export default function ProfilePage() {
                 className="w-full bg-slate-100 hover:bg-slate-200 text-slate-800 py-3 rounded-2xl font-medium transition"
               >
                 {profileData.has_password ? "Change Password" : "Set Password"}
-              </button>
-
-              <button className="w-full bg-slate-100 hover:bg-slate-200 text-slate-800 py-3 rounded-2xl font-medium transition">
-                Manage Pickup Preferences
               </button>
 
               <button
