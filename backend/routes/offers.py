@@ -1,5 +1,7 @@
-from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+
+from auth import current_user, require_self
 from database import offers, listings, notifications, transactions, users
 from datetime import datetime
 from bson import ObjectId
@@ -12,19 +14,16 @@ router = APIRouter(prefix="/offers", tags=["Offers"])
 # -----------------------------
 class CreateOfferSchema(BaseModel):
     listing_id: str
-    buyer_email: str
-    offer_price: int
+    offer_price: int = Field(gt=0, le=1_000_000)
 
 
 class CounterOfferSchema(BaseModel):
     offer_id: str
-    user_email: str
-    counter_price: int
+    counter_price: int = Field(gt=0, le=1_000_000)
 
 
 class OfferActionSchema(BaseModel):
     offer_id: str
-    user_email: str
 
 
 # -----------------------------
@@ -50,13 +49,13 @@ def add_notification(user_id: str, message: str):
 # Buyer makes first offer
 # -----------------------------
 @router.post("/create")
-def create_offer(payload: CreateOfferSchema):
+def create_offer(payload: CreateOfferSchema, user: dict = Depends(current_user)):
     try:
         listing = listings.find_one({"_id": ObjectId(payload.listing_id)})
     except:
         raise HTTPException(status_code=400, detail="Invalid listing ID")
 
-    if not listing:
+    if not listing or listing.get("is_hidden"):
         raise HTTPException(status_code=404, detail="Listing not found")
 
     # Prevent offers on reserved/sold items
@@ -68,13 +67,13 @@ def create_offer(payload: CreateOfferSchema):
 
     seller_email = listing["owner_email"]
 
-    if payload.buyer_email == seller_email:
+    if user["email"] == seller_email:
         raise HTTPException(status_code=400, detail="You cannot make an offer on your own listing")
 
     # Prevent duplicate active offer by same buyer on same listing
     existing = offers.find_one({
         "listing_id": payload.listing_id,
-        "buyer_email": payload.buyer_email,
+        "buyer_email": user["email"],
         "status": {"$in": ["pending", "countered", "accepted"]}
     })
 
@@ -85,7 +84,7 @@ def create_offer(payload: CreateOfferSchema):
 
     offer_doc = {
         "listing_id": payload.listing_id,
-        "buyer_email": payload.buyer_email,
+        "buyer_email": user["email"],
         "seller_email": seller_email,
         "original_price": listing.get("price", 0),
         "current_price": payload.offer_price,
@@ -95,7 +94,7 @@ def create_offer(payload: CreateOfferSchema):
         "updated_at": now,
         "history": [
             {
-                "by": payload.buyer_email,
+                "by": user["email"],
                 "action": "proposed",
                 "price": payload.offer_price,
                 "timestamp": now.isoformat()
@@ -122,7 +121,7 @@ def create_offer(payload: CreateOfferSchema):
 # Buyer or Seller can counter
 # -----------------------------
 @router.post("/counter")
-def counter_offer(payload: CounterOfferSchema):
+def counter_offer(payload: CounterOfferSchema, user: dict = Depends(current_user)):
     try:
         offer = offers.find_one({"_id": ObjectId(payload.offer_id)})
     except:
@@ -134,15 +133,15 @@ def counter_offer(payload: CounterOfferSchema):
     if offer["status"] not in ["pending", "countered"]:
         raise HTTPException(status_code=400, detail="Offer can no longer be countered")
 
-    if payload.user_email not in [offer["buyer_email"], offer["seller_email"]]:
+    if user["email"] not in [offer["buyer_email"], offer["seller_email"]]:
         raise HTTPException(status_code=403, detail="Not authorized for this offer")
 
     # Prevent same user from countering twice in a row
     last_action = offer.get("history", [])[-1] if offer.get("history") else None
-    if last_action and last_action.get("by") == payload.user_email:
+    if last_action and last_action.get("by") == user["email"]:
         raise HTTPException(status_code=400, detail="Wait for the other party to respond")
 
-    other_party = offer["seller_email"] if payload.user_email == offer["buyer_email"] else offer["buyer_email"]
+    other_party = offer["seller_email"] if user["email"] == offer["buyer_email"] else offer["buyer_email"]
     now = datetime.utcnow()
 
     offers.update_one(
@@ -155,7 +154,7 @@ def counter_offer(payload: CounterOfferSchema):
             },
             "$push": {
                 "history": {
-                    "by": payload.user_email,
+                    "by": user["email"],
                     "action": "countered",
                     "price": payload.counter_price,
                     "timestamp": now.isoformat()
@@ -180,7 +179,7 @@ def counter_offer(payload: CounterOfferSchema):
 # Accept Offer / Accept Counter
 # -----------------------------
 @router.post("/accept")
-def accept_offer(payload: OfferActionSchema):
+def accept_offer(payload: OfferActionSchema, user: dict = Depends(current_user)):
     try:
         offer = offers.find_one({"_id": ObjectId(payload.offer_id)})
     except:
@@ -192,15 +191,15 @@ def accept_offer(payload: OfferActionSchema):
     if offer["status"] not in ["pending", "countered"]:
         raise HTTPException(status_code=400, detail="Offer cannot be accepted")
 
-    if payload.user_email not in [offer["buyer_email"], offer["seller_email"]]:
+    if user["email"] not in [offer["buyer_email"], offer["seller_email"]]:
         raise HTTPException(status_code=403, detail="Not authorized for this offer")
 
     # Cannot accept your own latest offer
     last_action = offer.get("history", [])[-1] if offer.get("history") else None
-    if last_action and last_action.get("by") == payload.user_email:
+    if last_action and last_action.get("by") == user["email"]:
         raise HTTPException(status_code=400, detail="You cannot accept your own latest offer")
 
-    other_party = offer["seller_email"] if payload.user_email == offer["buyer_email"] else offer["buyer_email"]
+    other_party = offer["seller_email"] if user["email"] == offer["buyer_email"] else offer["buyer_email"]
     now = datetime.utcnow()
 
     offers.update_one(
@@ -208,12 +207,12 @@ def accept_offer(payload: OfferActionSchema):
         {
             "$set": {
                 "status": "accepted",
-                "accepted_by": payload.user_email,
+                "accepted_by": user["email"],
                 "updated_at": now
             },
             "$push": {
                 "history": {
-                    "by": payload.user_email,
+                    "by": user["email"],
                     "action": "accepted",
                     "price": offer["current_price"],
                     "timestamp": now.isoformat()
@@ -262,7 +261,7 @@ def accept_offer(payload: OfferActionSchema):
 # Reject Offer / Reject Counter
 # -----------------------------
 @router.post("/reject")
-def reject_offer(payload: OfferActionSchema):
+def reject_offer(payload: OfferActionSchema, user: dict = Depends(current_user)):
     try:
         offer = offers.find_one({"_id": ObjectId(payload.offer_id)})
     except:
@@ -274,10 +273,10 @@ def reject_offer(payload: OfferActionSchema):
     if offer["status"] not in ["pending", "countered"]:
         raise HTTPException(status_code=400, detail="Offer cannot be rejected")
 
-    if payload.user_email not in [offer["buyer_email"], offer["seller_email"]]:
+    if user["email"] not in [offer["buyer_email"], offer["seller_email"]]:
         raise HTTPException(status_code=403, detail="Not authorized for this offer")
 
-    other_party = offer["seller_email"] if payload.user_email == offer["buyer_email"] else offer["buyer_email"]
+    other_party = offer["seller_email"] if user["email"] == offer["buyer_email"] else offer["buyer_email"]
     now = datetime.utcnow()
 
     offers.update_one(
@@ -289,7 +288,7 @@ def reject_offer(payload: OfferActionSchema):
             },
             "$push": {
                 "history": {
-                    "by": payload.user_email,
+                    "by": user["email"],
                     "action": "rejected",
                     "price": offer["current_price"],
                     "timestamp": now.isoformat()
@@ -319,7 +318,7 @@ def reject_offer(payload: OfferActionSchema):
 # - Increments completed_trades for buyer + seller
 # -----------------------------
 @router.post("/complete")
-def complete_offer(payload: OfferActionSchema):
+def complete_offer(payload: OfferActionSchema, user: dict = Depends(current_user)):
     try:
         offer = offers.find_one({"_id": ObjectId(payload.offer_id)})
     except:
@@ -331,7 +330,7 @@ def complete_offer(payload: OfferActionSchema):
     if offer["status"] != "accepted":
         raise HTTPException(status_code=400, detail="Only accepted offers can be completed")
 
-    if payload.user_email not in [offer["buyer_email"], offer["seller_email"]]:
+    if user["email"] not in [offer["buyer_email"], offer["seller_email"]]:
         raise HTTPException(status_code=403, detail="Not authorized for this offer")
 
     now = datetime.utcnow()
@@ -345,7 +344,7 @@ def complete_offer(payload: OfferActionSchema):
             },
             "$push": {
                 "history": {
-                    "by": payload.user_email,
+                    "by": user["email"],
                     "action": "completed",
                     "price": offer["current_price"],
                     "timestamp": now.isoformat()
@@ -390,7 +389,7 @@ def complete_offer(payload: OfferActionSchema):
         {"$inc": {"completed_trades": 1}}
     )
 
-    other_party = offer["seller_email"] if payload.user_email == offer["buyer_email"] else offer["buyer_email"]
+    other_party = offer["seller_email"] if user["email"] == offer["buyer_email"] else offer["buyer_email"]
 
     add_notification(
         other_party,
@@ -408,7 +407,8 @@ def complete_offer(payload: OfferActionSchema):
 # Get all offers for buyer
 # -----------------------------
 @router.get("/buyer/{email}")
-def get_my_offers(email: str):
+def get_my_offers(email: str, user: dict = Depends(current_user)):
+    email = require_self(email, user)
     data = list(offers.find({"buyer_email": email}).sort("updated_at", -1))
 
     for item in data:
@@ -422,7 +422,8 @@ def get_my_offers(email: str):
 # Get all offers for seller
 # -----------------------------
 @router.get("/seller/{email}")
-def get_seller_offers(email: str):
+def get_seller_offers(email: str, user: dict = Depends(current_user)):
+    email = require_self(email, user)
     data = list(offers.find({"seller_email": email}).sort("updated_at", -1))
 
     for item in data:
@@ -436,7 +437,8 @@ def get_seller_offers(email: str):
 # Get all offers for a user
 # -----------------------------
 @router.get("/user/{email}")
-def get_user_offers(email: str):
+def get_user_offers(email: str, user: dict = Depends(current_user)):
+    email = require_self(email, user)
     data = list(offers.find({
         "$or": [
             {"buyer_email": email},

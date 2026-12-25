@@ -1,5 +1,9 @@
-from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, ConfigDict, Field
+
+from auth import current_user, require_self, role_of
+from config import ALLOWED_EMAIL_DOMAIN
+from routes.auth import has_usable_password
 from database import users, listings, offers, watchlist, notifications
 from datetime import datetime
 
@@ -10,10 +14,11 @@ router = APIRouter(prefix="/user", tags=["User"])
 # NEW: Edit Profile Schema
 # =========================
 class UpdateProfileSchema(BaseModel):
-    email: str
-    full_name: str
-    phone: str
-    hostel: str
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    full_name: str = Field(max_length=100)
+    phone: str = Field(max_length=20)
+    hostel: str = Field(max_length=100)
 
 
 def get_trust_label(score: int):
@@ -27,7 +32,8 @@ def get_trust_label(score: int):
 
 
 @router.get("/profile/{email}")
-def profile(email: str):
+def profile(email: str, viewer: dict = Depends(current_user)):
+    email = email.strip().lower()
     user = users.find_one({"email": email})
 
     if not user:
@@ -38,8 +44,8 @@ def profile(email: str):
     # -----------------------------
     listings_count = listings.count_documents({"owner_email": email})
     offers_count = offers.count_documents({"buyer_email": email})
-    watchlist_count = watchlist.count_documents({"user_id": email})
-    alerts_count = notifications.count_documents({"user_id": email})
+    watchlist_count = watchlist.count_documents({"user_email": email})
+    alerts_count = notifications.count_documents({"user_email": email})
 
     # -----------------------------
     # Successful trades
@@ -75,7 +81,7 @@ def profile(email: str):
     # -----------------------------
     # Verification check
     # -----------------------------
-    verified = email.endswith("@iitgn.ac.in")
+    verified = bool(user.get("email_verified")) and email.endswith(ALLOWED_EMAIL_DOMAIN)
 
     # -----------------------------
     # Karma Score formula
@@ -93,12 +99,9 @@ def profile(email: str):
 
     trust_label = get_trust_label(karma_score)
 
-    return {
+    public_profile = {
         "email": user["email"],
-        "role": user.get("role", "user"),
         "full_name": user.get("full_name", ""),
-        "phone": user.get("phone", ""),
-        "hostel": user.get("hostel", ""),
         "verified": verified,
 
         # New Karma object
@@ -112,6 +115,18 @@ def profile(email: str):
         # Keep old field also (optional, for compatibility)
         "karma_score": karma_score,
 
+        "stats": {"listings": listings_count},
+    }
+    if viewer["email"] != email:
+        return public_profile
+
+    # Private details are only for the person themselves
+    return {
+        **public_profile,
+        "role": role_of(user),
+        "phone": user.get("phone", ""),
+        "hostel": user.get("hostel", ""),
+        "has_password": has_usable_password(user),
         "stats": {
             "listings": listings_count,
             "offers": offers_count,
@@ -125,14 +140,9 @@ def profile(email: str):
 # NEW: Update Profile Route
 # =========================
 @router.put("/update-profile")
-def update_profile(data: UpdateProfileSchema):
-    user = users.find_one({"email": data.email})
-
-    if not user:
-        raise HTTPException(status_code=404, detail="User not found")
-
+def update_profile(data: UpdateProfileSchema, user: dict = Depends(current_user)):
     users.update_one(
-        {"email": data.email},
+        {"email": user["email"]},
         {
             "$set": {
                 "full_name": data.full_name,
@@ -146,7 +156,8 @@ def update_profile(data: UpdateProfileSchema):
 
 
 @router.get("/my-listings/{email}")
-def my_listings(email: str):
+def my_listings(email: str, user: dict = Depends(current_user)):
+    email = require_self(email, user)
     data = list(listings.find({"owner_email": email}))
     for i in data:
         i["id"] = str(i["_id"])
@@ -155,7 +166,8 @@ def my_listings(email: str):
 
 
 @router.get("/watchlist/{email}")
-def get_watchlist(email: str):
+def get_watchlist(email: str, user: dict = Depends(current_user)):
+    email = require_self(email, user)
     # Get watchlist entries for this user
     watchlist_entries = list(watchlist.find({"user_email": email}, {"_id": 0}))
 
@@ -174,14 +186,16 @@ def get_watchlist(email: str):
         if item_id in listing_ids:
             item["id"] = item_id
             del item["_id"]
+            item.pop("contact", None)
             matched_items.append(item)
 
     return matched_items
 
 
 @router.get("/notifications/{email}")
-def get_notifications(email: str):
-    data = list(notifications.find({"user_id": email}))
+def get_notifications(email: str, user: dict = Depends(current_user)):
+    email = require_self(email, user)
+    data = list(notifications.find({"user_email": email}))
     for i in data:
         i["id"] = str(i["_id"])
         del i["_id"]
