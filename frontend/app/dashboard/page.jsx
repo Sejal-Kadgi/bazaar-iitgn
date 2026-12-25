@@ -20,7 +20,7 @@ import {
   CheckCircle2,
   XCircle,
 } from "lucide-react";
-import { API_BASE } from "@/lib/config";
+import { apiFetch } from "@/lib/api";
 
 export default function DashboardPage() {
   const router = useRouter();
@@ -60,12 +60,12 @@ export default function DashboardPage() {
     try {
       const [profileRes, listingsRes, sellerOffersRes, buyerOffersRes, watchlistRes, notificationsRes] =
         await Promise.all([
-          fetch(`${API_BASE}/user/profile/${encodeURIComponent(email)}`), // keep if route exists
-          fetch(`${API_BASE}/listings/my/${encodeURIComponent(email)}`),
-          fetch(`${API_BASE}/offers/seller/${encodeURIComponent(email)}`),
-          fetch(`${API_BASE}/offers/buyer/${encodeURIComponent(email)}`),
-          fetch(`${API_BASE}/watchlist/${encodeURIComponent(email)}`),
-          fetch(`${API_BASE}/notifications/${encodeURIComponent(email)}`),
+          apiFetch(`/user/profile/${encodeURIComponent(email)}`), // keep if route exists
+          apiFetch(`/listings/my/${encodeURIComponent(email)}`),
+          apiFetch(`/offers/seller/${encodeURIComponent(email)}`),
+          apiFetch(`/offers/buyer/${encodeURIComponent(email)}`),
+          apiFetch(`/watchlist/${encodeURIComponent(email)}`),
+          apiFetch(`/notifications/${encodeURIComponent(email)}`),
         ]);
 
       const profileData = profileRes.ok ? await profileRes.json() : null;
@@ -139,8 +139,8 @@ export default function DashboardPage() {
 
   const fetchBuyerEnquiries = async (email) => {
     try {
-      const res = await fetch(
-        `${API_BASE}/chat/seller/${encodeURIComponent(email)}/conversations`
+      const res = await apiFetch(
+        `/chat/seller/${encodeURIComponent(email)}/conversations`
       );
 
       if (!res.ok) {
@@ -158,13 +158,10 @@ export default function DashboardPage() {
   };
 
   const handleReplyToBuyer = (conversation) => {
-    const sellerEmail = userEmail;
-    const buyerEmail = conversation.buyer_email;
-
     router.push(
-      `/chat?conversationId=${conversation._id}&sender=${encodeURIComponent(
-        sellerEmail
-      )}&seller=${encodeURIComponent(buyerEmail)}`
+      `/chat?conversationId=${conversation._id}&with=${encodeURIComponent(
+        conversation.buyer_email
+      )}`
     );
   };
 
@@ -184,7 +181,7 @@ export default function DashboardPage() {
     if (!confirmed) return;
 
     try {
-      const res = await fetch(`${API_BASE}/listings/${listingId}`, {
+      const res = await apiFetch(`/listings/${listingId}`, {
         method: "DELETE",
       });
 
@@ -205,14 +202,13 @@ export default function DashboardPage() {
 
   const handleAcceptOffer = async (offerId) => {
     try {
-      const res = await fetch(`${API_BASE}/offers/accept`, {
+      const res = await apiFetch(`/offers/accept`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
           offer_id: offerId,
-          user_email: userEmail,
         }),
       });
 
@@ -231,14 +227,13 @@ export default function DashboardPage() {
 
   const handleRejectOffer = async (offerId) => {
     try {
-      const res = await fetch(`${API_BASE}/offers/reject`, {
+      const res = await apiFetch(`/offers/reject`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
           offer_id: offerId,
-          user_email: userEmail,
         }),
       });
 
@@ -271,14 +266,13 @@ export default function DashboardPage() {
     }
 
     try {
-      const res = await fetch(`${API_BASE}/offers/counter`, {
+      const res = await apiFetch(`/offers/counter`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
           offer_id: offerId,
-          user_email: userEmail,
           counter_price: Number(counterPrice),
         }),
       });
@@ -302,14 +296,13 @@ export default function DashboardPage() {
 
   const handleCompleteTrade = async (offerId) => {
     try {
-      const res = await fetch(`${API_BASE}/offers/complete`, {
+      const res = await apiFetch(`/offers/complete`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
           offer_id: offerId,
-          user_email: userEmail,
         }),
       });
 
@@ -328,10 +321,8 @@ export default function DashboardPage() {
 
   const handleRemoveWatchlist = async (listingId) => {
     try {
-      const res = await fetch(
-        `${API_BASE}/watchlist/remove?user_email=${encodeURIComponent(
-          userEmail
-        )}&listing_id=${encodeURIComponent(listingId)}`,
+      const res = await apiFetch(
+        `/watchlist/remove?listing_id=${encodeURIComponent(listingId)}`,
         {
           method: "DELETE",
         }
