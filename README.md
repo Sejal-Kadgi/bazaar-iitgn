@@ -35,8 +35,71 @@ The idea behind this project is to make it easier for students to find second-ha
 
 * Python
 * FastAPI
-* JWT Authentication
+* MongoDB
+* Cloudinary (image storage)
 * REST APIs
+
+---
+
+## Running Locally
+
+You need Python 3.11, Node.js 20.9 or newer, and a MongoDB database.
+
+### 1. Backend
+
+```bash
+cd backend
+python -m venv venv
+source venv/bin/activate        # Windows: venv\Scripts\activate
+pip install -r requirements-dev.txt
+cp .env.example .env            # Windows: copy .env.example .env
+uvicorn main:app --reload
+```
+
+Fill in `.env` before starting the server. Then open http://localhost:8000/health. It shows `{"status":"ok"}` when the database is reachable.
+
+Use `MONGO_DB_NAME=bazaar_dev` for development, so that testing never changes the original data in `bazaar`.
+
+### 2. Frontend
+
+```bash
+cd frontend
+npm ci
+cp .env.example .env.local      # Windows: copy .env.example .env.local
+npm run dev
+```
+
+Fill in the Firebase values in `.env.local`, then open http://localhost:3000/home. Add `localhost` to the authorised domains in the Firebase console.
+
+### 3. Tests
+
+```bash
+cd backend
+python -m pytest
+```
+
+### Back up the database first
+
+Install the [MongoDB Database Tools](https://www.mongodb.com/docs/database-tools/), then run this before any change to the data:
+
+```bash
+mongodump --uri="YOUR_MONGO_URI" --db=bazaar --gzip --archive=bazaar-backup.archive.gz
+```
+
+The backup contains personal data. Keep it private and never commit it.
+
+To see a read-only summary of a database, set `MONGO_DB_NAME` to it in `.env` and run this from `backend/`:
+
+```bash
+python -m scripts.check_data
+```
+
+### Deployment settings
+
+| Where | Settings |
+|---|---|
+| Backend | `MONGO_URI`, `MONGO_DB_NAME=bazaar`, `ALLOWED_ORIGINS` (the exact frontend address), the three `CLOUDINARY_` values, and `PYTHON_VERSION=3.11.9` |
+| Frontend | Every variable in `frontend/.env.example`, using `https://` and `wss://` addresses |
 
 ---
 
