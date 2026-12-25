@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { X, IndianRupee, Tag } from "lucide-react";
-import { API_BASE } from "@/lib/config";
+import { apiFetch } from "@/lib/api";
 
 export default function MakeOfferModal({
   isOpen,
@@ -42,14 +42,13 @@ export default function MakeOfferModal({
     setLoading(true);
 
     try {
-      const res = await fetch(`${API_BASE}/offers/create`, {
+      const res = await apiFetch(`/offers/create`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
           listing_id: listing._id || listing.id,
-          buyer_email: buyerEmail,
           offer_price: Number(offerPrice),
         }),
       });
