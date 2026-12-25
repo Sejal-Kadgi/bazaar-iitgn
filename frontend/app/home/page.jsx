@@ -19,33 +19,35 @@ import {
   Heart,
   MapPin,
   MessageCircle,
+  Armchair,
+  Shirt,
+  Package,
 } from "lucide-react";
 import { apiFetch } from "@/lib/api";
+import { CATEGORIES, PICKUP_POINTS, PLACEHOLDER_IMAGE } from "@/lib/constants";
+import { timeAgo } from "@/lib/time";
 
-const categories = [
-  { name: "Books", icon: BookOpen },
-  { name: "Electronics", icon: Laptop },
-  { name: "Cycles", icon: Bike },
-  { name: "Lab Essentials", icon: FlaskConical },
-  { name: "Hostel Gear", icon: Bed },
-  { name: "Sports", icon: Dumbbell },
-];
+const categoryIcons = {
+  Books: BookOpen,
+  Electronics: Laptop,
+  Cycles: Bike,
+  "Lab Essentials": FlaskConical,
+  "Hostel Gear": Bed,
+  Furniture: Armchair,
+  Clothing: Shirt,
+  Sports: Dumbbell,
+};
 
-const hostels = [
-  "All",
-  "Aibaan",
-  "Beauki",
-  "Chimair",
-  "Duven",
-  "Emiet",
-  "Firpeal",
-  "Griwiksh",
-  "Hiqom",
-  "Ijokha",
-  "Jurqia",
-  "Kyzeel",
-  "Lekhaag",
-];
+const hostels = ["All", ...PICKUP_POINTS];
+
+function UnreadBadge({ count, label }) {
+  return (
+    <span className="bg-red-500 text-white text-xs font-semibold px-2 py-0.5 rounded-full">
+      {count}
+      <span className="sr-only"> {label}</span>
+    </span>
+  );
+}
 
 export default function HomePage() {
   const router = useRouter();
@@ -60,6 +62,8 @@ export default function HomePage() {
   const [maxPrice, setMaxPrice] = useState("");
   const [listings, setListings] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [unread, setUnread] = useState({ alerts: 0, messages: 0 });
 
   useEffect(() => {
     const savedRole = localStorage.getItem("userRole");
@@ -72,6 +76,7 @@ export default function HomePage() {
     if (savedEmail) {
       setUserEmail(savedEmail);
       fetchWatchlist(savedEmail);
+      fetchUnread(savedEmail);
     }
 
     fetchListings();
@@ -100,8 +105,10 @@ export default function HomePage() {
         image:
           item.images && item.images.length > 0
             ? item.images[0]
-            : "https://images.unsplash.com/photo-1516321318423-f06f85e504b3?q=80&w=1200&auto=format&fit=crop",
+            : PLACEHOLDER_IMAGE,
         owner_email: item.owner_email || "",
+        status: item.status || "available",
+        postedAt: item.created_at,
         rawIndex: index,
       }));
 
@@ -109,9 +116,26 @@ export default function HomePage() {
     } catch (error) {
       console.error("Error fetching listings:", error);
       setListings([]);
+      setLoadFailed(true);
     } finally {
       setLoading(false);
     }
+  };
+
+  const fetchUnread = async (email) => {
+    const load = async (path) => {
+      try {
+        const res = await apiFetch(`${path}${encodeURIComponent(email)}`);
+        return res.ok ? await res.json() : null;
+      } catch {
+        return null;
+      }
+    };
+    const [alerts, chats] = await Promise.all([load("/notifications/"), load("/chat/user/")]);
+    setUnread({
+      alerts: (alerts || []).filter((alert) => !alert.read).length,
+      messages: (chats?.conversations || []).reduce((sum, chat) => sum + chat.unread, 0),
+    });
   };
 
   const fetchWatchlist = async (email) => {
@@ -292,14 +316,27 @@ export default function HomePage() {
 
             <Link
               href="/dashboard"
+              aria-label="Dashboard"
               className="flex items-center gap-2 px-4 py-2 rounded-xl text-slate-700 hover:bg-slate-100 transition"
             >
               <LayoutDashboard className="w-5 h-5" />
               <span className="hidden sm:inline">Dashboard</span>
+              {unread.alerts > 0 && <UnreadBadge count={unread.alerts} label="new alerts" />}
+            </Link>
+
+            <Link
+              href="/chat"
+              aria-label="Messages"
+              className="flex items-center gap-2 px-4 py-2 rounded-xl text-slate-700 hover:bg-slate-100 transition"
+            >
+              <MessageCircle className="w-5 h-5" />
+              <span className="hidden sm:inline">Messages</span>
+              {unread.messages > 0 && <UnreadBadge count={unread.messages} label="new messages" />}
             </Link>
 
             <Link
               href="/profile"
+              aria-label="Profile"
               className="flex items-center gap-2 px-4 py-2 rounded-xl text-slate-700 hover:bg-slate-100 transition"
             >
               <User className="w-5 h-5" />
@@ -384,15 +421,15 @@ export default function HomePage() {
       <section className="max-w-7xl mx-auto px-4 pt-8">
         <div className="bg-white rounded-3xl p-6 border border-slate-200 shadow-sm">
           <h2 className="text-2xl font-bold text-slate-900 mb-5">Popular Categories</h2>
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4">
-            {categories.map((category) => {
-              const Icon = category.icon;
-              const isActive = selectedCategory === category.name;
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
+            {CATEGORIES.map((category) => {
+              const Icon = categoryIcons[category] || Package;
+              const isActive = selectedCategory === category;
 
               return (
                 <button
-                  key={category.name}
-                  onClick={() => handleCategoryClick(category.name)}
+                  key={category}
+                  onClick={() => handleCategoryClick(category)}
                   className={`flex flex-col items-center justify-center gap-3 border rounded-2xl p-5 transition ${
                     isActive
                       ? "bg-blue-50 border-blue-300"
@@ -401,7 +438,7 @@ export default function HomePage() {
                 >
                   <Icon className="w-7 h-7 text-blue-600" />
                   <span className="text-sm font-medium text-slate-700 text-center">
-                    {category.name}
+                    {category}
                   </span>
                 </button>
               );
@@ -427,7 +464,7 @@ export default function HomePage() {
         {loading ? (
           <div className="bg-white rounded-3xl border border-slate-200 shadow-sm p-10 text-center">
             <h3 className="text-2xl font-bold text-slate-900">Loading listings...</h3>
-            <p className="text-slate-500 mt-2">Fetching real marketplace data from backend.</p>
+            <p className="text-slate-500 mt-2">This can take up to a minute if nobody has visited recently.</p>
           </div>
         ) : filteredItems.length > 0 ? (
           <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-6">
@@ -446,8 +483,15 @@ export default function HomePage() {
                       className="w-full h-52 object-cover"
                     />
 
+                    {item.status === "reserved" && (
+                      <span className="absolute top-4 left-4 bg-amber-100 text-amber-800 text-xs font-semibold px-3 py-1 rounded-full">
+                        Reserved
+                      </span>
+                    )}
+
                     <button
                       onClick={() => toggleSaveItem(item.id)}
+                      aria-label={isSaved ? `Remove ${item.title} from saved` : `Save ${item.title}`}
                       className="absolute top-4 right-4 bg-white/90 p-2 rounded-full shadow hover:scale-105 transition"
                     >
                       <Heart
@@ -470,7 +514,8 @@ export default function HomePage() {
 
                     <div className="flex items-center gap-2 mt-3 text-sm text-slate-500">
                       <MapPin className="w-4 h-4" />
-                      <span>{item.hostel} Pickup</span>
+                      <span>{item.hostel}</span>
+                      {item.postedAt && <span>· {timeAgo(item.postedAt)}</span>}
                     </div>
 
                     {/* Action Buttons */}
@@ -497,9 +542,19 @@ export default function HomePage() {
           </div>
         ) : (
           <div className="bg-white rounded-3xl border border-slate-200 shadow-sm p-10 text-center">
-            <h3 className="text-2xl font-bold text-slate-900">No items found</h3>
+            <h3 className="text-2xl font-bold text-slate-900">
+              {loadFailed
+                ? "Items could not be loaded"
+                : listings.length === 0
+                ? "Nothing is listed yet"
+                : "No items match your search"}
+            </h3>
             <p className="text-slate-500 mt-2">
-              Try searching for books, cycles, calculator, hostel items, or electronics.
+              {loadFailed
+                ? "Please check your connection and refresh the page."
+                : listings.length === 0
+                ? "Be the first to sell something."
+                : "Try different words or clear a filter."}
             </p>
           </div>
         )}
