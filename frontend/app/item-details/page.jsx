@@ -19,7 +19,7 @@ import {
   XCircle,
   Star,
 } from "lucide-react";
-import { API_BASE } from "@/lib/config";
+import { apiFetch } from "@/lib/api";
 
 export default function ItemDetailsPage() {
   const router = useRouter();
@@ -70,7 +70,7 @@ export default function ItemDetailsPage() {
 
   const fetchListingDetails = async (id, email) => {
     try {
-      const listingRes = await fetch(`${API_BASE}/listings/${id}`);
+      const listingRes = await apiFetch(`/listings/${id}`);
       if (!listingRes.ok) throw new Error("Failed to fetch listing");
 
       const listingData = await listingRes.json();
@@ -80,8 +80,11 @@ export default function ItemDetailsPage() {
         setSelectedImage(listingData.images[0]);
       }
 
-      const sellerRes = await fetch(
-        `${API_BASE}/user/profile/${encodeURIComponent(listingData.owner_email)}`
+      // Seller details are only shown to people who are logged in
+      if (!email || !listingData.owner_email) return;
+
+      const sellerRes = await apiFetch(
+        `/user/profile/${encodeURIComponent(listingData.owner_email)}`
       );
       if (sellerRes.ok) {
         const sellerData = await sellerRes.json();
@@ -89,8 +92,8 @@ export default function ItemDetailsPage() {
       }
 
       // Fetch seller reviews
-      const reviewsRes = await fetch(
-        `${API_BASE}/reviews/user/${encodeURIComponent(listingData.owner_email)}`
+      const reviewsRes = await apiFetch(
+        `/reviews/user/${encodeURIComponent(listingData.owner_email)}`
       );
 
       if (reviewsRes.ok) {
@@ -114,8 +117,8 @@ export default function ItemDetailsPage() {
       }
 
       if (email) {
-        const watchlistRes = await fetch(
-          `${API_BASE}/watchlist/${encodeURIComponent(email)}`
+        const watchlistRes = await apiFetch(
+          `/watchlist/${encodeURIComponent(email)}`
         );
 
         if (watchlistRes.ok) {
@@ -127,8 +130,8 @@ export default function ItemDetailsPage() {
           setIsSaved(alreadySaved);
         }
 
-        const offersRes = await fetch(
-          `${API_BASE}/offers/buyer/${encodeURIComponent(email)}`
+        const offersRes = await apiFetch(
+          `/offers/buyer/${encodeURIComponent(email)}`
         );
 
         if (offersRes.ok) {
@@ -141,8 +144,8 @@ export default function ItemDetailsPage() {
 
             if ((matchedOffer.status || "").toLowerCase() === "completed") {
               try {
-                const txRes = await fetch(
-                  `${API_BASE}/transactions/by-offer/${matchedOffer.id}`
+                const txRes = await apiFetch(
+                  `/transactions/by-offer/${matchedOffer.id}`
                 );
 
                 if (txRes.ok) {
@@ -184,10 +187,8 @@ export default function ItemDetailsPage() {
 
     try {
       if (isSaved) {
-        const res = await fetch(
-          `${API_BASE}/watchlist/remove?user_email=${encodeURIComponent(
-          userEmail
-        )}&listing_id=${encodeURIComponent(listingId)}`,
+        const res = await apiFetch(
+          `/watchlist/remove?listing_id=${encodeURIComponent(listingId)}`,
         {
           method: "DELETE",
         }
@@ -201,13 +202,12 @@ export default function ItemDetailsPage() {
           alert(data.detail || "Failed to remove from watchlist");
         }
       } else {
-        const res = await fetch(`${API_BASE}/watchlist/add`, {
+        const res = await apiFetch(`/watchlist/add`, {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
           },
           body: JSON.stringify({
-            user_email: userEmail,
             listing_id: listingId,
           }),
         });
@@ -278,15 +278,13 @@ export default function ItemDetailsPage() {
         return;
       }
 
-      const res = await fetch(`${API_BASE}/chat/conversation`, {
+      const res = await apiFetch(`/chat/conversation`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
           listing_id: listingId,
-          buyer_email,
-          seller_email,
         }),
       });
 
@@ -299,9 +297,7 @@ export default function ItemDetailsPage() {
       const conversationId = data.conversation._id;
 
       router.push(
-        `/chat?conversationId=${conversationId}&sender=${encodeURIComponent(
-          buyer_email
-        )}&seller=${encodeURIComponent(seller_email)}`
+        `/chat?conversationId=${conversationId}&with=${encodeURIComponent(seller_email)}`
       );
     } catch (error) {
       console.error("Error starting chat:", error);
@@ -313,14 +309,13 @@ export default function ItemDetailsPage() {
     if (!myOffer?.id) return;
 
     try {
-      const res = await fetch(`${API_BASE}/offers/accept`, {
+      const res = await apiFetch(`/offers/accept`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
           offer_id: myOffer.id,
-          user_email: userEmail,
         }),
       });
 
@@ -341,14 +336,13 @@ export default function ItemDetailsPage() {
     if (!myOffer?.id) return;
 
     try {
-      const res = await fetch(`${API_BASE}/offers/reject`, {
+      const res = await apiFetch(`/offers/reject`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
           offer_id: myOffer.id,
-          user_email: userEmail,
         }),
       });
 
@@ -372,13 +366,12 @@ export default function ItemDetailsPage() {
     }
 
     try {
-      const res = await fetch(`${API_BASE}/reports/`, {
+      const res = await apiFetch(`/reports/`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
-          reporter_email: userEmail,
           target_type: "listing",
           target_id: listingId,
           reason: "Suspicious listing",
@@ -411,13 +404,12 @@ export default function ItemDetailsPage() {
     }
 
     try {
-      const res = await fetch(`${API_BASE}/reports/`, {
+      const res = await apiFetch(`/reports/`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
-          reporter_email: userEmail,
           target_type: "user",
           target_user_email: listing.owner_email,
           reason: "Non-responsive or suspicious user",
@@ -463,15 +455,13 @@ export default function ItemDetailsPage() {
     try {
       setSubmittingReview(true);
 
-      const res = await fetch(`${API_BASE}/reviews/`, {
+      const res = await apiFetch(`/reviews/`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
           transaction_id: transactionId,
-          reviewer_email: userEmail,
-          reviewee_email: listing.owner_email,
           rating: reviewRating,
           comment: reviewComment,
         }),
@@ -678,14 +668,22 @@ export default function ItemDetailsPage() {
                         listing.owner_email?.split("@")[0] ||
                         "Seller"}
                     </h3>
-                    <p className="text-sm text-slate-500">{listing.owner_email}</p>
+                    <p className="text-sm text-slate-500">
+                      {listing.owner_email || (
+                        <Link href="/login" className="text-blue-600 hover:underline">
+                          Log in to see the seller
+                        </Link>
+                      )}
+                    </p>
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2 bg-emerald-100 text-emerald-700 px-3 py-2 rounded-full text-sm font-medium">
-                  <ShieldCheck className="w-4 h-4" />
-                  Verified IITGN Seller
-                </div>
+                {seller?.verified && (
+                  <div className="flex items-center gap-2 bg-emerald-100 text-emerald-700 px-3 py-2 rounded-full text-sm font-medium">
+                    <ShieldCheck className="w-4 h-4" />
+                    Verified IITGN Seller
+                  </div>
+                )}
               </div>
 
               <div className="grid sm:grid-cols-2 gap-4 mt-5">
@@ -741,7 +739,7 @@ export default function ItemDetailsPage() {
                         </p>
 
                         <p className="text-xs text-slate-400 mt-2">
-                          From: {review.reviewer_email}
+                          From: {review.reviewer_name}
                         </p>
                       </div>
                     ))}
