@@ -73,14 +73,6 @@ export default function DashboardPage() {
     alerts: 0,
   });
 
-  useEffect(() => {
-    const savedEmail = localStorage.getItem("userEmail");
-    if (savedEmail) {
-      setUserEmail(savedEmail);
-      fetchDashboardData(savedEmail);
-    }
-  }, []);
-
   const fetchDashboardData = async (email) => {
     try {
       const [listingsRes, sellerOffersRes, buyerOffersRes, watchlistRes, notificationsRes] =
@@ -106,6 +98,7 @@ export default function DashboardPage() {
             ? item.status.charAt(0).toUpperCase() + item.status.slice(1)
             : "Available",
           postedAt: item.created_at,
+          hidden: Boolean(item.is_hidden),
         }))
       );
 
@@ -144,6 +137,14 @@ export default function DashboardPage() {
   const handleEditListing = (listingId) => {
     router.push(`/sell?edit=${listingId}`);
   };
+
+  useEffect(() => {
+    const savedEmail = localStorage.getItem("userEmail");
+    if (savedEmail) {
+      setUserEmail(savedEmail);
+      fetchDashboardData(savedEmail);
+    }
+  }, []);
 
   const handleDeleteListing = async (listingId) => {
     const confirmed = window.confirm(
@@ -343,6 +344,11 @@ export default function DashboardPage() {
                         <p className="text-sm text-slate-500 mt-1">
                           {item.price} · posted {timeAgo(item.postedAt)}
                         </p>
+                        {item.hidden && (
+                          <p className="text-sm text-red-600 mt-1">
+                            Hidden from other people by moderation. See your alerts for the reason.
+                          </p>
+                        )}
                       </div>
 
                       <div className="flex items-center gap-3 flex-wrap">
