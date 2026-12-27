@@ -111,6 +111,12 @@ Both lists are kept in two files: `backend/constants.py` and `frontend/lib/const
 * **Who can join:** `@iitgn.ac.in` addresses, and the addresses in `ADMIN_EMAILS`.
 * **Admins:** the addresses in `ADMIN_EMAILS` (separate them with commas), and anyone an admin promotes. Admin roles saved by older versions are ignored.
 
+### Look and shared pieces
+
+* Colours, the typeface and the button, field and price tag styles are in `frontend/app/globals.css`. Use those names (`leaf`, `marigold`, `btn`, `field`, `panel`) instead of new colours.
+* `SiteHeader` and `BottomNav` are the menus, `Modal` is the base of every dialog, and `showToast` / `showError` in `lib/toast.js` replace browser alerts.
+* `/login?next=/page` returns people to where they were. Only pages on this site are accepted.
+
 ### Photos and search
 
 * An item can have up to 5 photos (`MAX_PHOTOS` in both constants files). The browser shrinks each one to 1600 px and removes its location data before uploading.
