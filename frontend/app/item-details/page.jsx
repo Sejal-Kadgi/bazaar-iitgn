@@ -1,843 +1,478 @@
 "use client";
 
-import MakeOfferModal from "../../components/MakeOfferModal";
-import ListingImage from "@/components/ListingImage";
-import ShareLinks from "@/components/ShareLinks";
-import ReportModal from "@/components/ReportModal";
-import OfferActions, { OfferStatus } from "@/components/OfferActions";
-import { useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import {
-  ShoppingBag,
-  ArrowLeft,
-  Heart,
-  MessageCircle,
-  IndianRupee,
-  MapPin,
-  User,
-  ShieldCheck,
-  Clock3,
-  Tag,
-  Star,
-} from "lucide-react";
-import { apiFetch } from "@/lib/api";
-import { PLACEHOLDER_IMAGE } from "@/lib/constants";
+import { useRouter, useSearchParams } from "next/navigation";
+import { BadgeCheck, Flag, Heart, MessageCircle, Star } from "lucide-react";
+import ListingCard from "@/components/ListingCard";
+import MakeOfferModal from "@/components/MakeOfferModal";
+import OfferActions, { OfferStatus } from "@/components/OfferActions";
+import PhotoGallery from "@/components/PhotoGallery";
+import ReportModal from "@/components/ReportModal";
+import ReviewModal from "@/components/ReviewModal";
+import ShareLinks from "@/components/ShareLinks";
+import SiteHeader from "@/components/SiteHeader";
+import { Avatar, EmptyState, ItemStatus, PriceTag } from "@/components/ui";
+import { apiFetch, errorMessage } from "@/lib/api";
+import { openChat } from "@/lib/chat";
+import { formatPrice } from "@/lib/format";
+import { loginLink, useSession } from "@/lib/session";
 import { timeAgo } from "@/lib/time";
+import { showError, showToast } from "@/lib/toast";
 
-export default function ItemDetailsPage() {
-  const router = useRouter();
+const ACTIVE_OFFERS = ["pending", "countered", "accepted"];
 
-  const [listingId, setListingId] = useState("");
-  const [listing, setListing] = useState(null);
-  const [seller, setSeller] = useState(null);
-  const [isSaved, setIsSaved] = useState(false);
-  const [selectedImage, setSelectedImage] = useState("");
-  const [loading, setLoading] = useState(true);
+// Returns the data, or null if this part could not be loaded.
+async function fetchPart(path) {
+  try {
+    const res = await apiFetch(path);
+    return res.ok ? await res.json() : null;
+  } catch (error) {
+    console.error(`Error fetching ${path}:`, error);
+    return null;
+  }
+}
 
-  const [userEmail, setUserEmail] = useState("");
-  const [showOfferModal, setShowOfferModal] = useState(false);
-  const [reportTarget, setReportTarget] = useState(null);
+function Stars({ rating }) {
+  return (
+    <span className="inline-flex" role="img" aria-label={`${rating} out of 5`}>
+      {[1, 2, 3, 4, 5].map((number) => (
+        <Star
+          key={number}
+          className={`h-4 w-4 ${
+            number <= Math.round(rating) ? "fill-marigold text-[#c98d00]" : "text-[#a9b9b0]"
+          }`}
+        />
+      ))}
+    </span>
+  );
+}
 
-  const [myOffer, setMyOffer] = useState(null);
-
-  // Buyer-only review flow
-  const [transactionId, setTransactionId] = useState(null);
-  const [buyerReviewed, setBuyerReviewed] = useState(false);
-
-  // Review modal states
-  const [showReviewModal, setShowReviewModal] = useState(false);
-  const [reviewRating, setReviewRating] = useState(5);
-  const [reviewComment, setReviewComment] = useState("");
-  const [submittingReview, setSubmittingReview] = useState(false);
-
-  // Seller reviews display
-  const [sellerReviews, setSellerReviews] = useState([]);
-  const [sellerRating, setSellerRating] = useState(0);
-  const [sellerReviewsCount, setSellerReviewsCount] = useState(0);
-
-  // Loads the listing first so it can be shown at once. Everything else is
-  // requested at the same time instead of one after another.
-  const fetchListingDetails = async (id, email) => {
-    const personalDetails = email
-      ? [fetchSavedState(id, email), fetchMyOffer(id, email)]
-      : [];
-
-    try {
-      const listingRes = await apiFetch(`/listings/${id}`);
-      if (!listingRes.ok) throw new Error("Failed to fetch listing");
-
-      const listingData = await listingRes.json();
-      setListing(listingData);
-
-      if (listingData.images && listingData.images.length > 0) {
-        setSelectedImage(listingData.images[0]);
-      }
-      setLoading(false);
-
-      // Seller details are only shown to people who are logged in
-      const owner = email ? listingData.owner_email : "";
-      await Promise.all([
-        ...personalDetails,
-        ...(owner ? [fetchSeller(owner), fetchSellerReviews(owner)] : []),
-      ]);
-    } catch (error) {
-      console.error("Error fetching item details:", error);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  // Returns the data, or null if this part could not be loaded.
-  const fetchPart = async (path) => {
-    try {
-      const res = await apiFetch(path);
-      return res.ok ? await res.json() : null;
-    } catch (error) {
-      console.error(`Error fetching ${path}:`, error);
-      return null;
-    }
-  };
-
-  const fetchSeller = async (owner) => {
-    const data = await fetchPart(`/user/profile/${encodeURIComponent(owner)}`);
-    if (data) setSeller(data);
-  };
-
-  const fetchSellerReviews = async (owner) => {
-    const data = await fetchPart(`/reviews/user/${encodeURIComponent(owner)}`);
-    const list = data?.reviews || [];
-    const total = list.reduce((sum, review) => sum + (review.rating || 0), 0);
-
-    setSellerReviews(list.slice(0, 3));
-    setSellerReviewsCount(data?.count || 0);
-    setSellerRating(list.length > 0 ? Number((total / list.length).toFixed(1)) : 0);
-  };
-
-  const fetchSavedState = async (id, email) => {
-    const data = await fetchPart(`/watchlist/${encodeURIComponent(email)}`);
-    if (data) setIsSaved(data.some((item) => (item.id || item._id) === id));
-  };
-
-  const fetchMyOffer = async (id, email) => {
-    const data = await fetchPart(`/offers/buyer/${encodeURIComponent(email)}`);
-    if (!data) return;
-
-    const offer = data.find((item) => item.listing_id === id) || null;
-    setMyOffer(offer);
-
-    const isCompleted = (offer?.status || "").toLowerCase() === "completed";
-    const deal = isCompleted
-      ? await fetchPart(`/transactions/by-offer/${offer.id}`)
-      : null;
-    setTransactionId(deal?.id || null);
-    setBuyerReviewed(deal?.buyer_reviewed || false);
-  };
-
-  useEffect(() => {
-    if (typeof window !== "undefined") {
-      const params = new URLSearchParams(window.location.search);
-      const id = params.get("id");
-      const email = localStorage.getItem("userEmail") || "";
-
-      setListingId(id || "");
-      setUserEmail(email);
-
-      if (id) {
-        fetchListingDetails(id, email);
-      } else {
-        setLoading(false);
-      }
-    }
-  }, []);
-
-  const handleToggleSave = async () => {
-    if (!userEmail) {
-      alert("Please login first");
-      return;
-    }
-
-    try {
-      if (isSaved) {
-        const res = await apiFetch(
-          `/watchlist/remove?listing_id=${encodeURIComponent(listingId)}`,
-        {
-          method: "DELETE",
-        }
-      );
-
-        const data = await res.json();
-
-        if (res.ok) {
-          setIsSaved(false);
-        } else {
-          alert(data.detail || "Failed to remove from watchlist");
-        }
-      } else {
-        const res = await apiFetch(`/watchlist/add`, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            listing_id: listingId,
-          }),
-        });
-
-        const data = await res.json();
-
-        if (res.ok) {
-          setIsSaved(true);
-        } else {
-          alert(data.detail || "Failed to save item");
-        }
-      }
-    } catch (error) {
-      console.error("Error toggling watchlist:", error);
-      alert("Error updating watchlist");
-    }
-  };
-
-  const handleMakeOffer = () => {
-    if (!userEmail) {
-      alert("Please login first");
-      return;
-    }
-
-    if (!listing) return;
-
-    const currentStatus = (listing.status || "available").toLowerCase();
-
-    if (currentStatus !== "available") {
-      alert(
-        currentStatus === "reserved"
-          ? "This item is currently reserved."
-          : "This item has already been sold."
-      );
-      return;
-    }
-
-    if (
-      myOffer &&
-      ["pending", "countered", "accepted"].includes(
-        (myOffer.status || "").toLowerCase()
-      )
-    ) {
-      alert("You already have an active offer for this item.");
-      return;
-    }
-
-    setShowOfferModal(true);
-  };
-
-    const handleChatSeller = async () => {
-    try {
-      const buyer_email = userEmail || localStorage.getItem("userEmail") || "";
-      const seller_email = listing?.owner_email;
-
-      if (!buyer_email) {
-        alert("Please login first");
-        return;
-      }
-
-      if (!seller_email) {
-        alert("Seller information missing");
-        return;
-      }
-
-      if (buyer_email === seller_email) {
-        alert("You cannot chat with yourself for your own listing.");
-        return;
-      }
-
-      const res = await apiFetch(`/chat/conversation`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          listing_id: listingId,
-        }),
-      });
-
-      const data = await res.json();
-
-      if (!res.ok) {
-        throw new Error(data?.detail || "Failed to create conversation");
-      }
-
-      const conversationId = data.conversation._id;
-
-      router.push(
-        `/chat?conversationId=${conversationId}&with=${encodeURIComponent(seller_email)}`
-      );
-    } catch (error) {
-      console.error("Error starting chat:", error);
-      alert("Failed to start chat");
-    }
-  };
-
-  const handleReport = (target) => {
-    if (!userEmail) {
-      alert("Please login first");
-      return;
-    }
-    setReportTarget(target);
-  };
-
-  const handleLeaveReview = () => {
-    if (!transactionId || !listing?.owner_email) {
-      alert("Review is not available yet");
-      return;
-    }
-
-    setReviewRating(5);
-    setReviewComment("");
-    setShowReviewModal(true);
-  };
-
-  const submitReview = async () => {
-    if (!transactionId || !listing?.owner_email) {
-      alert("Review is not available yet");
-      return;
-    }
-
-    if (reviewRating < 1 || reviewRating > 5) {
-      alert("Rating must be between 1 and 5");
-      return;
-    }
-
-    try {
-      setSubmittingReview(true);
-
-      const res = await apiFetch(`/reviews/`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          transaction_id: transactionId,
-          rating: reviewRating,
-          comment: reviewComment,
-        }),
-      });
-
-      const data = await res.json();
-
-      if (res.ok) {
-        alert("Review submitted successfully");
-        setShowReviewModal(false);
-        fetchListingDetails(listingId, userEmail);
-      } else {
-        alert(data.detail || "Failed to submit review");
-      }
-    } catch (error) {
-      console.error("Error submitting review:", error);
-      alert("Error submitting review");
-    } finally {
-      setSubmittingReview(false);
-    }
-  };
-
-  if (loading) {
+function SellerPanel({ listing, seller, reviews }) {
+  const name = seller?.full_name || listing.owner_email?.split("@")[0];
+  if (!listing.owner_email) {
     return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center">
-        <div className="bg-white rounded-3xl border border-slate-200 shadow-sm p-10 text-center">
-          <h2 className="text-2xl font-bold text-slate-900">
-            Loading item details...
-          </h2>
-          <p className="text-slate-500 mt-2">Fetching listing from backend.</p>
-        </div>
-      </div>
+      <p>
+        <Link href={loginLink()} className="link">
+          Log in to see the seller
+        </Link>{" "}
+        and make an offer.
+      </p>
     );
   }
 
-  if (!listing) {
-    return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center">
-        <div className="bg-white rounded-3xl border border-slate-200 shadow-sm p-10 text-center">
-          <h2 className="text-2xl font-bold text-slate-900">Item not found</h2>
-          <p className="text-slate-500 mt-2">
-            This listing may have been removed.
-          </p>
-          <Link
-            href="/home"
-            className="inline-block mt-5 bg-blue-600 hover:bg-blue-700 text-white px-6 py-3 rounded-2xl font-medium"
-          >
-            Back to Home
-          </Link>
-        </div>
-      </div>
-    );
-  }
-
-  const images =
-    listing.images && listing.images.length > 0
-      ? listing.images
-      : [PLACEHOLDER_IMAGE];
-
-  const displayImage = selectedImage || images[0];
-
-  const listingStatus = (listing.status || "available").toLowerCase();
-  const isAvailable = listingStatus === "available";
-  const isReserved = listingStatus === "reserved";
-  const isSold = listingStatus === "sold";
-
-  const isOwner = Boolean(userEmail) && listing.owner_email === userEmail;
-  const myOfferStatus = (myOffer?.status || "").toLowerCase();
+  const list = reviews?.reviews || [];
+  const total = list.reduce((sum, review) => sum + (review.rating || 0), 0);
+  const average = list.length ? (total / list.length).toFixed(1) : 0;
+  const deals = seller?.karma?.successful_trades;
 
   return (
-    <div className="min-h-screen bg-slate-50">
-      <header className="bg-white border-b border-slate-200 sticky top-0 z-50">
-        <div className="max-w-7xl mx-auto px-4 py-4 flex items-center justify-between">
-          <Link
-            href="/home"
-            className="flex items-center gap-3 text-2xl font-bold text-slate-900"
-          >
-            <ShoppingBag className="w-8 h-8 text-blue-600" />
-            <span>Bazaar@IITGN</span>
-          </Link>
-
-          <Link
-            href="/home"
-            className="flex items-center gap-2 text-slate-600 hover:text-blue-600 font-medium"
-          >
-            <ArrowLeft className="w-5 h-5" />
-            Back to Home
-          </Link>
-        </div>
-      </header>
-
-      <main className="max-w-7xl mx-auto px-4 py-8">
-        <div className="mb-6">
-          <p className="text-sm text-slate-500">Marketplace / Item Details</p>
-          <h1 className="text-3xl md:text-4xl font-bold text-slate-900 mt-2">
-            {listing.title || "Untitled Item"}
-          </h1>
-        </div>
-
-        <div className="grid lg:grid-cols-2 gap-8">
-          <div className="space-y-4">
-            <div className="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden">
-              <ListingImage
-                src={displayImage}
-                width={1200}
-                alt={listing.title}
-                className="w-full h-72 sm:h-[420px] object-contain bg-slate-100"
-              />
-            </div>
-
-            {images.length > 1 && (
-              <div className="grid grid-cols-5 gap-3">
-                {images.map((img, index) => (
-                  <button
-                    key={img}
-                    onClick={() => setSelectedImage(img)}
-                    aria-label={`Show photo ${index + 1} of ${images.length}`}
-                    aria-pressed={img === displayImage}
-                    className={`bg-white rounded-2xl border-2 overflow-hidden ${
-                      img === displayImage ? "border-blue-600" : "border-slate-200"
-                    }`}
-                  >
-                    <ListingImage
-                      src={img}
-                      width={300}
-                      alt=""
-                      className="w-full h-16 sm:h-24 object-cover"
-                    />
-                  </button>
-                ))}
-              </div>
+    <>
+      <div className="flex items-center gap-3">
+        <Avatar name={name} />
+        <div className="min-w-0">
+          <p className="flex items-center gap-1.5 font-bold">
+            <span className="truncate">{name}</span>
+            {seller?.verified && (
+              <BadgeCheck className="h-5 w-5 shrink-0 text-leaf" aria-label="Verified IITGN email" />
             )}
-          </div>
+          </p>
+          <p className="truncate text-sm text-muted">{listing.owner_email}</p>
+        </div>
+      </div>
 
-          <div className="space-y-6">
-            <div className="bg-white rounded-3xl border border-slate-200 shadow-sm p-6">
-              <div className="flex flex-wrap items-center justify-between gap-4">
-                <div>
-                  <p className="text-sm text-slate-500 mb-1">Listed Price</p>
-                  <div className="flex items-center gap-2">
-                    <IndianRupee className="w-6 h-6 text-blue-600" />
-                    <span className="text-4xl font-bold text-slate-900">
-                      {listing.price}
-                    </span>
-                  </div>
-                </div>
+      {seller && (
+        <p className="mt-3">
+          <strong>{seller.karma?.trust_label}</strong> with {deals} completed{" "}
+          {deals === 1 ? "deal" : "deals"} and {seller.stats?.listings ?? 0}{" "}
+          {seller.stats?.listings === 1 ? "item" : "items"} listed.
+        </p>
+      )}
 
-                <div className="flex flex-wrap gap-2">
-                  <span className="px-4 py-2 rounded-full bg-blue-100 text-blue-700 text-sm font-medium">
-                    {listing.category || "Other"}
-                  </span>
+      {list.length > 0 ? (
+        <div className="mt-3">
+          <p className="flex flex-wrap items-center gap-2">
+            <Stars rating={average} />
+            <strong>{average}</strong> from {reviews.count}{" "}
+            {reviews.count === 1 ? "review" : "reviews"}
+          </p>
+          <ul className="mt-2 divide-y divide-line">
+            {list.slice(0, 3).map((review) => (
+              <li key={review.id} className="py-3">
+                <Stars rating={review.rating} />
+                <p className="break-words">{review.comment?.trim() || "No written comment."}</p>
+                <p className="text-sm text-muted">{review.reviewer_name}</p>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : (
+        reviews && <p className="mt-1 text-muted">No reviews yet.</p>
+      )}
+    </>
+  );
+}
 
-                  <span
-                    className={`px-4 py-2 rounded-full text-sm font-medium ${
-                      isAvailable
-                        ? "bg-emerald-100 text-emerald-700"
-                        : isReserved
-                        ? "bg-amber-100 text-amber-700"
-                        : "bg-red-100 text-red-700"
-                    }`}
-                  >
-                    {isAvailable ? "Available" : isReserved ? "Reserved" : "Sold"}
-                  </span>
-                </div>
-              </div>
+function ItemDetails({ listingId }) {
+  const router = useRouter();
+  const { email } = useSession();
 
-              <div className="grid sm:grid-cols-2 gap-4 mt-6">
-                <div className="bg-slate-50 rounded-2xl p-4 border border-slate-200">
-                  <div className="flex items-center gap-2 text-slate-600">
-                    <Tag className="w-4 h-4" />
-                    <span className="text-sm">Condition</span>
-                  </div>
-                  <p className="font-semibold text-slate-900 mt-1">
-                    {listing.condition || "Good"}
-                  </p>
-                </div>
+  const [listing, setListing] = useState(null);
+  const [state, setState] = useState("loading"); // loading, ready, missing, failed
+  const [seller, setSeller] = useState(null);
+  const [reviews, setReviews] = useState(null);
+  const [similar, setSimilar] = useState([]);
+  const [isSaved, setIsSaved] = useState(false);
+  const [myOffer, setMyOffer] = useState(null);
+  const [deal, setDeal] = useState(null);
+  const [dialog, setDialog] = useState(""); // "offer" or "review"
+  const [reportTarget, setReportTarget] = useState(null);
+  const [openingChat, setOpeningChat] = useState(false);
 
-                <div className="bg-slate-50 rounded-2xl p-4 border border-slate-200">
-                  <div className="flex items-center gap-2 text-slate-600">
-                    <MapPin className="w-4 h-4" />
-                    <span className="text-sm">Pickup Location</span>
-                  </div>
-                  <p className="font-semibold text-slate-900 mt-1">
-                    {listing.hostel || "Campus"}
-                  </p>
-                </div>
+  const fetchMyOffer = useCallback(async () => {
+    const data = await fetchPart(`/offers/buyer/${encodeURIComponent(email)}`);
+    if (!data) return;
+    const offer = data.find((item) => item.listing_id === listingId) || null;
+    setMyOffer(offer);
+    setDeal(
+      offer?.status === "completed" ? await fetchPart(`/transactions/by-offer/${offer.id}`) : null
+    );
+  }, [email, listingId]);
 
-                <div className="bg-slate-50 rounded-2xl p-4 border border-slate-200">
-                  <div className="flex items-center gap-2 text-slate-600">
-                    <Clock3 className="w-4 h-4" />
-                    <span className="text-sm">Posted</span>
-                  </div>
-                  <p className="font-semibold text-slate-900 mt-1">
-                    {timeAgo(listing.created_at)}
-                  </p>
-                </div>
+  // Shows the item as soon as it arrives. The rest is requested at the same time.
+  const fetchListingDetails = useCallback(async () => {
+    if (email) {
+      fetchMyOffer();
+      fetchPart(`/watchlist/${encodeURIComponent(email)}`).then(
+        (data) => data && setIsSaved(data.some((item) => String(item.id) === listingId))
+      );
+    }
+
+    try {
+      const res = await apiFetch(`/listings/${listingId}`);
+      if (!res.ok) {
+        setState(res.status >= 500 ? "failed" : "missing");
+        return;
+      }
+      const data = await res.json();
+      setListing(data);
+      setState("ready");
+
+      // Seller details are only shown to people who are logged in
+      const owner = email && data.owner_email ? encodeURIComponent(data.owner_email) : "";
+      if (owner) {
+        fetchPart(`/user/profile/${owner}`).then(setSeller);
+        fetchPart(`/reviews/user/${owner}`).then(setReviews);
+      }
+      const others = await fetchPart(
+        `/listings/search?${new URLSearchParams({ category: data.category || "" })}`
+      );
+      setSimilar((others?.items || []).filter((item) => item.id !== listingId).slice(0, 4));
+    } catch (error) {
+      console.error("Error fetching item details:", error);
+      setState("failed");
+    }
+  }, [email, listingId, fetchMyOffer]);
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    fetchListingDetails();
+  }, [fetchListingDetails]);
+
+  // Sends visitors to log in, and brings them back here afterwards
+  const needsLogin = () => {
+    if (email) return false;
+    router.push(loginLink());
+    return true;
+  };
+
+  const handleToggleSave = async () => {
+    if (needsLogin()) return;
+    const wasSaved = isSaved;
+    setIsSaved(!wasSaved);
+    try {
+      const res = wasSaved
+        ? await apiFetch(`/watchlist/remove?listing_id=${encodeURIComponent(listingId)}`, {
+            method: "DELETE",
+          })
+        : await apiFetch(`/watchlist/add`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ listing_id: listingId }),
+          });
+      if (!res.ok) throw new Error(errorMessage(await res.json(), "Could not save the item"));
+      showToast(wasSaved ? "Removed from saved" : "Saved to your dashboard");
+    } catch (error) {
+      setIsSaved(wasSaved);
+      showError(error.message || "Could not save the item");
+    }
+  };
+
+  const handleChatSeller = async () => {
+    if (needsLogin()) return;
+    setOpeningChat(true);
+    try {
+      router.push(await openChat(listingId, listing.owner_email));
+    } catch (error) {
+      showError(error.message);
+      setOpeningChat(false);
+    }
+  };
+
+  if (state === "loading") {
+    return (
+      <div
+        role="status"
+        aria-label="Loading item"
+        className="mx-auto grid max-w-6xl animate-pulse gap-8 sm:p-4 lg:grid-cols-[3fr_2fr] lg:pt-8"
+      >
+        <div className="aspect-square bg-line sm:aspect-[4/3] sm:rounded-xl" />
+        <div className="space-y-4 px-4 sm:px-0">
+          <div className="h-8 w-4/5 rounded bg-line" />
+          <div className="h-10 w-32 rounded bg-line" />
+          <div className="h-32 rounded bg-line" />
+        </div>
+      </div>
+    );
+  }
+
+  if (state !== "ready") {
+    return (
+      <main className="mx-auto max-w-xl p-4 pt-10">
+        <div className="panel">
+          {state === "failed" ? (
+            <div role="alert" className="px-4 py-12 text-center">
+              <p className="text-lg font-bold">This item could not be loaded</p>
+              <p className="mt-1 text-muted">Check your internet connection, then try again.</p>
+              <button type="button" onClick={fetchListingDetails} className="btn btn-primary mt-5">
+                Try again
+              </button>
+            </div>
+          ) : (
+            <EmptyState
+              title="Item not found"
+              text="The seller may have removed it."
+              action="See other items"
+              href="/home"
+            />
+          )}
+        </div>
+      </main>
+    );
+  }
+
+  const status = listing.status || "available";
+  const isOwner = Boolean(email) && listing.owner_email === email;
+  const hasActiveOffer = ACTIVE_OFFERS.includes(myOffer?.status);
+  const offerLabel = { reserved: "Reserved", sold: "Sold" }[status] ||
+    (hasActiveOffer ? "Offer sent" : "Make offer");
+  const facts = [
+    ["Condition", listing.condition || "Good"],
+    ["Pickup", listing.hostel || "Campus"],
+    ["Category", listing.category || "Other"],
+    ["Posted", timeAgo(listing.created_at)],
+  ];
+
+  // The same buttons are at the bottom of the screen on phones and beside the photos on computers
+  const actions = isOwner ? (
+    <Link href={`/sell?edit=${listingId}`} className="btn btn-primary min-h-12 flex-1">
+      Edit your listing
+    </Link>
+  ) : (
+    <>
+      <button
+        type="button"
+        onClick={handleToggleSave}
+        aria-pressed={isSaved}
+        aria-label={isSaved ? "Remove from saved" : "Save"}
+        className="btn btn-quiet min-h-12 px-3.5"
+      >
+        <Heart className={`h-5 w-5 ${isSaved ? "fill-chili text-chili" : ""}`} />
+      </button>
+      <button
+        type="button"
+        onClick={handleChatSeller}
+        disabled={openingChat}
+        className="btn btn-quiet min-h-12 flex-1"
+      >
+        <MessageCircle className="h-5 w-5" aria-hidden="true" />
+        {openingChat ? "Opening..." : "Chat"}
+      </button>
+      <button
+        type="button"
+        onClick={() => needsLogin() || setDialog("offer")}
+        disabled={status !== "available" || hasActiveOffer}
+        className="btn btn-primary min-h-12 flex-1"
+      >
+        {offerLabel}
+      </button>
+    </>
+  );
+
+  return (
+    <>
+      <main className="mx-auto max-w-6xl pb-32 sm:px-4 sm:pt-6 md:pb-12">
+        <div className="grid items-start gap-6 lg:grid-cols-[3fr_2fr] lg:gap-10">
+          <PhotoGallery images={listing.images} title={listing.title} />
+
+          <div className="space-y-6 px-4 sm:px-0 lg:row-span-2">
+            <div>
+              <h1 className="break-words text-2xl font-bold leading-tight sm:text-3xl">
+                {listing.title || "Untitled item"}
+              </h1>
+              <div className="mt-3 flex flex-wrap items-center gap-3">
+                <PriceTag price={listing.price} off={status !== "available"} className="text-3xl" />
+                <ItemStatus status={status} />
               </div>
             </div>
 
-            <div className="bg-white rounded-3xl border border-slate-200 shadow-sm p-6">
-              <h2 className="text-xl font-bold text-slate-900 mb-4">Description</h2>
-              <p className="text-slate-600 leading-relaxed">
-                {listing.description || "No description provided for this item."}
-              </p>
-            </div>
-
-            <div className="bg-white rounded-3xl border border-slate-200 shadow-sm p-6">
-              <h2 className="text-xl font-bold text-slate-900 mb-4">
-                Seller Information
-              </h2>
-
-              <div className="flex items-center justify-between gap-4 flex-wrap">
-                <div className="flex items-center gap-4">
-                  <div className="w-14 h-14 rounded-2xl bg-blue-100 flex items-center justify-center">
-                    <User className="w-7 h-7 text-blue-600" />
-                  </div>
-
-                  <div>
-                    <h3 className="font-semibold text-slate-900">
-                      {seller?.full_name ||
-                        listing.owner_email?.split("@")[0] ||
-                        "Seller"}
-                    </h3>
-                    <p className="text-sm text-slate-500">
-                      {listing.owner_email || (
-                        <Link href="/login" className="text-blue-600 hover:underline">
-                          Log in to see the seller
-                        </Link>
-                      )}
-                    </p>
-                  </div>
-                </div>
-
-                {seller?.verified && (
-                  <div className="flex items-center gap-2 bg-emerald-100 text-emerald-700 px-3 py-2 rounded-full text-sm font-medium">
-                    <ShieldCheck className="w-4 h-4" />
-                    Verified IITGN Seller
-                  </div>
-                )}
-              </div>
-
-              <div className="grid sm:grid-cols-2 gap-4 mt-5">
-                <div className="bg-slate-50 rounded-2xl p-4 border border-slate-200">
-                  <p className="text-sm text-slate-500">Listings Posted</p>
-                  <p className="font-semibold text-slate-900 mt-1">
-                    {seller?.stats?.listings ?? 0} items
-                  </p>
-                </div>
-              </div>
-
-              {/* Seller Rating */}
-              <div className="mt-5 bg-amber-50 border border-amber-200 rounded-2xl p-4">
-                <div className="flex items-center gap-2 mb-2">
-                  <Star className="w-5 h-5 text-amber-500 fill-amber-500" />
-                  <h3 className="font-semibold text-slate-900">Buyer Reviews</h3>
-                </div>
-
-                <p className="text-slate-700 font-medium">
-                  {sellerReviewsCount > 0
-                    ? `${sellerRating} / 5 rating from ${sellerReviewsCount} review${
-                        sellerReviewsCount > 1 ? "s" : ""
-                      }`
-                    : "No reviews yet"}
-                </p>
-
-                {sellerReviews.length > 0 && (
-                  <div className="mt-4 space-y-3">
-                    {sellerReviews.map((review) => (
-                      <div
-                        key={review.id}
-                        className="bg-white border border-amber-100 rounded-2xl p-4"
-                      >
-                        <div className="flex items-center gap-2 mb-2">
-                          <Star className="w-4 h-4 text-amber-500 fill-amber-500" />
-                          <span className="text-sm font-semibold text-slate-800">
-                            {review.rating}/5
-                          </span>
-                        </div>
-
-                        <p className="text-sm text-slate-700">
-                          {review.comment?.trim()
-                            ? review.comment
-                            : "Buyer left a rating without a written comment."}
-                        </p>
-
-                        <p className="text-xs text-slate-400 mt-2">
-                          From: {review.reviewer_name}
-                        </p>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </div>
+            <div className="hidden gap-2 md:flex">{actions}</div>
 
             {myOffer && (
-              <div className="bg-white rounded-3xl border border-slate-200 shadow-sm p-6">
-                <h2 className="text-xl font-bold text-slate-900 mb-4">
-                  My Offer Status
-                </h2>
-
-                <p className="text-slate-600">
-                  Current Offer:{" "}
-                  <span className="font-semibold text-slate-900">
-                    ₹{myOffer.current_price ?? myOffer.offer_price ?? 0}
-                  </span>
-                </p>
-
-                <div className="mt-2">
-                  <OfferStatus status={myOfferStatus} />
+              <section className="rounded-xl border-2 border-marigold bg-white p-4">
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="font-bold">Your offer: {formatPrice(myOffer.current_price)}</h2>
+                  <OfferStatus status={myOffer.status} />
                 </div>
-
-                <div className="mt-4">
-                  <OfferActions
-                    offer={myOffer}
-                    userEmail={userEmail}
-                    onChanged={() => fetchListingDetails(listingId, userEmail)}
-                  />
-                </div>
-
-                {myOfferStatus === "completed" && (
-                  <div className="mt-4">
-                    <p className="text-purple-700 font-medium">
-                      Trade completed successfully.
-                    </p>
-
-                    {!buyerReviewed && transactionId && (
-                      <button
-                        onClick={handleLeaveReview}
-                        className="mt-4 flex items-center justify-center gap-2 bg-amber-100 hover:bg-amber-200 text-amber-700 px-4 py-3 rounded-2xl font-medium transition"
-                      >
-                        <Star className="w-4 h-4" />
-                        Leave Review
-                      </button>
-                    )}
-
-                    {buyerReviewed && (
-                      <p className="text-emerald-700 mt-4 font-medium">
-                        You have already reviewed this seller.
-                      </p>
-                    )}
-                  </div>
+                <OfferActions
+                  offer={myOffer}
+                  userEmail={email}
+                  onChanged={fetchListingDetails}
+                />
+                {deal && !deal.buyer_reviewed && (
+                  <button
+                    type="button"
+                    onClick={() => setDialog("review")}
+                    className="btn btn-primary"
+                  >
+                    <Star className="h-4 w-4" aria-hidden="true" />
+                    Leave a review
+                  </button>
                 )}
-              </div>
+                {deal?.buyer_reviewed && <p>You have already reviewed this seller.</p>}
+              </section>
             )}
+
+            <dl className="grid grid-cols-2 gap-x-6 border-y border-line">
+              {facts.map(([name, value], index) => (
+                <div key={name} className={`py-3 ${index > 1 ? "border-t border-line" : ""}`}>
+                  <dt className="text-sm text-muted">{name}</dt>
+                  <dd className="font-semibold">{value}</dd>
+                </div>
+              ))}
+            </dl>
+
+            <section>
+              <h2 className="mb-2 text-lg font-bold">Description</h2>
+              <p className="whitespace-pre-wrap break-words">
+                {listing.description || "The seller has not added a description."}
+              </p>
+            </section>
+
+            <section className="panel p-4">
+              <h2 className="mb-3 text-lg font-bold">Seller</h2>
+              <SellerPanel listing={listing} seller={seller} reviews={reviews} />
+            </section>
 
             <ShareLinks listing={listing} listingId={listingId} />
 
-            {isOwner ? (
-              <Link
-                href={`/sell?edit=${listingId}`}
-                className="block text-center bg-blue-600 hover:bg-blue-700 text-white font-semibold py-4 rounded-2xl transition"
-              >
-                Edit Your Listing
-              </Link>
-            ) : (
-              <>
-                <div className="grid sm:grid-cols-3 gap-4">
-                  <button
-                    onClick={handleToggleSave}
-                    className="flex items-center justify-center gap-2 bg-slate-100 hover:bg-slate-200 text-slate-800 font-medium py-4 rounded-2xl transition"
-                  >
-                    <Heart
-                      className={`w-5 h-5 ${
-                        isSaved ? "fill-red-500 text-red-500" : ""
-                      }`}
-                    />
-                    {isSaved ? "Saved" : "Save"}
-                  </button>
-
-                  <button
-                    onClick={handleMakeOffer}
-                    disabled={
-                      !isAvailable ||
-                      (myOffer &&
-                        ["pending", "countered", "accepted"].includes(myOfferStatus))
-                    }
-                    className={`font-semibold py-4 rounded-2xl transition ${
-                      isAvailable &&
-                      !(
-                        myOffer &&
-                        ["pending", "countered", "accepted"].includes(myOfferStatus)
-                      )
-                        ? "bg-emerald-100 hover:bg-emerald-200 text-emerald-700"
-                        : isReserved
-                        ? "bg-amber-100 text-amber-700 cursor-not-allowed"
-                        : isSold
-                        ? "bg-red-100 text-red-700 cursor-not-allowed"
-                        : "bg-slate-200 text-slate-700 cursor-not-allowed"
-                    }`}
-                  >
-                    {!isAvailable
-                      ? isReserved
-                        ? "Reserved"
-                        : "Sold"
-                      : myOffer &&
-                        ["pending", "countered", "accepted"].includes(myOfferStatus)
-                      ? "Offer Active"
-                      : "Make Offer"}
-                  </button>
-
-                  <button
-                    onClick={handleChatSeller}
-                    className="flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-700 text-white font-semibold py-4 rounded-2xl transition"
-                  >
-                    <MessageCircle className="w-5 h-5" />
-                    Chat With Seller
-                  </button>
-                </div>
-
-                <div className="grid sm:grid-cols-2 gap-4 mt-4">
-                  <button
-                    onClick={() => handleReport({ target_type: "listing", target_id: listingId })}
-                    className="flex items-center justify-center gap-2 bg-red-50 hover:bg-red-100 text-red-600 font-medium py-3 rounded-2xl border border-red-200 transition"
-                  >
-                    Report Listing
-                  </button>
-
-                  <button
-                    onClick={() =>
-                      handleReport({ target_type: "user", target_user_email: listing.owner_email })
-                    }
-                    className="flex items-center justify-center gap-2 bg-amber-50 hover:bg-amber-100 text-amber-700 font-medium py-3 rounded-2xl border border-amber-200 transition"
-                  >
-                    Report Seller
-                  </button>
-                </div>
-
-                <p className="text-sm text-slate-500 text-center">
-                  Meet on campus and pay only when you have the item.{" "}
-                  <Link href="/safety" className="text-blue-600 hover:underline">
+            {!isOwner && (
+              <div>
+                <p>
+                  Meet on campus, and pay only when you have the item.{" "}
+                  <Link href="/safety" className="link">
                     Safety tips
                   </Link>
                 </p>
-              </>
+                <div className="mt-2 flex flex-wrap items-center gap-x-5 text-sm">
+                  <Flag className="h-4 w-4 text-muted" aria-hidden="true" />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      needsLogin() ||
+                      setReportTarget({ target_type: "listing", target_id: listingId })
+                    }
+                    className="min-h-11 font-semibold text-muted underline underline-offset-4 hover:text-chili"
+                  >
+                    Report listing
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      needsLogin() ||
+                      setReportTarget({
+                        target_type: "user",
+                        target_user_email: listing.owner_email,
+                      })
+                    }
+                    className="min-h-11 font-semibold text-muted underline underline-offset-4 hover:text-chili"
+                  >
+                    Report seller
+                  </button>
+                </div>
+              </div>
             )}
           </div>
         </div>
+
+        {similar.length > 0 && (
+          <section className="mt-10 px-4 sm:px-0">
+            <h2 className="mb-4 text-xl font-bold">More in {listing.category}</h2>
+            <div className="grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-4">
+              {similar.map((item) => (
+                <ListingCard key={item.id} item={item} />
+              ))}
+            </div>
+          </section>
+        )}
       </main>
 
+      <div className="fixed inset-x-0 bottom-0 z-40 flex gap-2 border-t border-line bg-white p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] md:hidden">
+        {actions}
+      </div>
+
+      {dialog === "offer" && (
+        <MakeOfferModal
+          listing={{ ...listing, id: listingId }}
+          onClose={() => setDialog("")}
+          onOfferSuccess={() => {
+            setDialog("");
+            fetchListingDetails();
+          }}
+        />
+      )}
+      {dialog === "review" && (
+        <ReviewModal
+          transactionId={deal.id}
+          onClose={() => setDialog("")}
+          onSaved={() => {
+            setDialog("");
+            fetchListingDetails();
+          }}
+        />
+      )}
       {reportTarget && (
         <ReportModal target={reportTarget} onClose={() => setReportTarget(null)} />
       )}
+    </>
+  );
+}
 
-      {/* Review Modal */}
-      {showReviewModal && (
-        <div className="fixed inset-0 z-[100] bg-black/40 flex items-center justify-center px-4">
-          <div className="w-full max-w-md bg-white rounded-3xl shadow-2xl border border-slate-200 p-6">
-            <h3 className="text-2xl font-bold text-slate-900 mb-2">Leave a Review</h3>
-            <p className="text-slate-500 mb-5">
-              Rate your experience with this seller after the completed trade.
-            </p>
-
-            <div className="mb-5">
-              <p className="text-sm font-medium text-slate-700 mb-3">Select Rating</p>
-              <div className="flex gap-2 flex-wrap">
-                {[1, 2, 3, 4, 5].map((num) => (
-                  <button
-                    key={num}
-                    type="button"
-                    onClick={() => setReviewRating(num)}
-                    className={`w-12 h-12 rounded-2xl border font-semibold transition ${
-                      reviewRating === num
-                        ? "bg-amber-100 border-amber-300 text-amber-700"
-                        : "bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"
-                    }`}
-                  >
-                    {num}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="mb-6">
-              <label className="block text-sm font-medium text-slate-700 mb-2">
-                Comment (optional)
-              </label>
-              <textarea
-                value={reviewComment}
-                onChange={(e) => setReviewComment(e.target.value)}
-                rows={4}
-                placeholder="Write a short review..."
-                className="w-full rounded-2xl border border-slate-300 px-4 py-3 text-slate-900 placeholder:text-slate-400 outline-none focus:ring-2 focus:ring-blue-200 focus:border-blue-400 resize-none"
-              />
-            </div>
-
-            <div className="flex gap-3">
-              <button
-                type="button"
-                onClick={() => setShowReviewModal(false)}
-                disabled={submittingReview}
-                className="flex-1 bg-slate-100 hover:bg-slate-200 text-slate-800 py-3 rounded-2xl font-medium transition disabled:opacity-50"
-              >
-                Cancel
-              </button>
-
-              <button
-                type="button"
-                onClick={submitReview}
-                disabled={submittingReview}
-                className="flex-1 bg-blue-600 hover:bg-blue-700 text-white py-3 rounded-2xl font-medium transition disabled:opacity-50"
-              >
-                {submittingReview ? "Submitting..." : "Submit Review"}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      <MakeOfferModal
-        isOpen={showOfferModal}
-        onClose={() => setShowOfferModal(false)}
-        listing={{
-          ...listing,
-          _id: listingId,
-        }}
-        onOfferSuccess={() => {
-          setShowOfferModal(false);
-          fetchListingDetails(listingId, userEmail);
-        }}
-      />
+function ItemDetailsContent() {
+  const listingId = useSearchParams().get("id") || "";
+  return (
+    <div className="min-h-screen">
+      <SiteHeader back="/home" title="Item" />
+      {/* The key starts fresh when a similar item is opened */}
+      <ItemDetails key={listingId} listingId={listingId} />
     </div>
+  );
+}
+
+export default function ItemDetailsPage() {
+  return (
+    <Suspense fallback={<div className="min-h-screen" />}>
+      <ItemDetailsContent />
+    </Suspense>
   );
 }

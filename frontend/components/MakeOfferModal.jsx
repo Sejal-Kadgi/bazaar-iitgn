@@ -1,194 +1,105 @@
 "use client";
 
 import { useState } from "react";
-import { X, IndianRupee, Tag } from "lucide-react";
-import { apiFetch } from "@/lib/api";
 import ListingImage from "@/components/ListingImage";
+import Modal from "@/components/Modal";
+import { PriceTag } from "@/components/ui";
+import { apiFetch, errorMessage } from "@/lib/api";
+import { formatPrice } from "@/lib/format";
+import { showToast } from "@/lib/toast";
 
-export default function MakeOfferModal({
-  isOpen,
-  onClose,
-  listing,
-  onOfferSuccess,
-}) {
+// Round amounts just below the asking price, such as 2,900 and 2,600 for 3,200
+function suggestions(price) {
+  const step = price >= 1000 ? 100 : 10;
+  const lower = [0.9, 0.8].map((part) => Math.round((price * part) / step) * step);
+  return [...new Set([price, ...lower])].filter((amount) => amount > 0 && amount <= price);
+}
+
+export default function MakeOfferModal({ listing, onClose, onOfferSuccess }) {
   const [offerPrice, setOfferPrice] = useState("");
-  const [loading, setLoading] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState("");
 
-  if (!isOpen || !listing) return null;
-
-  const handleSubmit = async () => {
-    const buyerEmail = localStorage.getItem("userEmail");
-
-    if (!buyerEmail) {
-      alert("Please login first");
-      return;
-    }
-
-    const currentStatus = (listing.status || "available").toLowerCase();
-
-    if (currentStatus !== "available") {
-      alert(
-        currentStatus === "reserved"
-          ? "This item is currently reserved and cannot accept offers."
-          : "This item has already been sold."
-      );
-      return;
-    }
-
-    if (!offerPrice || Number(offerPrice) <= 0) {
-      alert("Please enter a valid offer price");
-      return;
-    }
-
-    setLoading(true);
-
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setSending(true);
+    setError("");
     try {
       const res = await apiFetch(`/offers/create`, {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          listing_id: listing._id || listing.id,
-          offer_price: Number(offerPrice),
-        }),
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ listing_id: listing.id, offer_price: Number(offerPrice) }),
       });
-
       const data = await res.json();
-
       if (!res.ok) {
-        console.error("Offer create error:", data);
-
-        const errorMessage =
-          typeof data.detail === "string"
-            ? data.detail
-            : Array.isArray(data.detail)
-            ? data.detail.map((err) => `${err.loc?.join(" → ")}: ${err.msg}`).join("\n")
-            : JSON.stringify(data);
-
-        alert(errorMessage || "Failed to create offer");
+        setError(errorMessage(data, "The offer could not be sent"));
         return;
       }
-
-      alert("Offer sent successfully 🎉");
-      setOfferPrice("");
-      onClose();
-
-      if (onOfferSuccess) {
-        onOfferSuccess(data.offer);
-      }
-    } catch (error) {
-      console.error("Error creating offer:", error);
-      alert("Something went wrong while sending the offer");
+      showToast(`Offer of ${formatPrice(Number(offerPrice))} sent`);
+      onOfferSuccess(data.offer);
+    } catch {
+      setError("Could not reach the server. Please try again.");
     } finally {
-      setLoading(false);
+      setSending(false);
     }
   };
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/40 backdrop-blur-sm px-4">
-      <div className="w-full max-w-md bg-white rounded-3xl shadow-2xl border border-slate-200 overflow-hidden">
-        <div className="flex items-center justify-between px-6 py-5 border-b border-slate-200">
-          <div>
-            <h2 className="text-xl font-bold text-slate-900">Make an Offer</h2>
-            <p className="text-sm text-slate-500 mt-1">
-              Negotiate directly with the seller
-            </p>
-          </div>
-
-          <button
-            onClick={onClose}
-            className="w-10 h-10 rounded-full bg-slate-100 hover:bg-slate-200 flex items-center justify-center transition"
-          >
-            <X className="w-5 h-5 text-slate-700" />
-          </button>
-        </div>
-
-        <div className="px-6 py-5 bg-slate-50 border-b border-slate-200">
-          <div className="flex items-start gap-4">
-            <div className="w-16 h-16 rounded-2xl overflow-hidden bg-slate-200 flex-shrink-0">
-              <ListingImage
-                src={listing.images?.[0]}
-                width={200}
-                alt={listing.title}
-                className="w-full h-full object-cover"
-              />
-            </div>
-
-            <div className="flex-1">
-              <h3 className="font-semibold text-slate-900 line-clamp-2">
-                {listing.title}
-              </h3>
-
-              <div className="mt-2 flex items-center gap-2 text-slate-600 text-sm">
-                <Tag className="w-4 h-4 text-blue-600" />
-                <span>{listing.category || "General"}</span>
-              </div>
-
-              <div className="mt-2 flex items-center gap-1 text-blue-700 font-bold text-lg">
-                <IndianRupee className="w-4 h-4" />
-                {listing.price}
-              </div>
-
-              <div className="mt-2">
-                <span
-                  className={`px-3 py-1 rounded-full text-xs font-medium ${
-                    (listing.status || "available").toLowerCase() === "available"
-                      ? "bg-emerald-100 text-emerald-700"
-                      : (listing.status || "available").toLowerCase() === "reserved"
-                      ? "bg-amber-100 text-amber-700"
-                      : "bg-red-100 text-red-700"
-                  }`}
-                >
-                  {(listing.status || "available").charAt(0).toUpperCase() +
-                    (listing.status || "available").slice(1)}
-                </span>
-              </div>
-            </div>
+    <Modal title="Make an offer" onClose={onClose}>
+      <form onSubmit={handleSubmit}>
+        <div className="flex items-center gap-4">
+          <ListingImage
+            src={listing.images?.[0]}
+            width={200}
+            alt=""
+            className="h-16 w-16 rounded-lg bg-line object-cover"
+          />
+          <div className="min-w-0">
+            <p className="line-clamp-2 font-semibold">{listing.title}</p>
+            <PriceTag price={listing.price} className="mt-1" />
           </div>
         </div>
 
-        <div className="px-6 py-5">
-          <label className="block text-sm font-medium text-slate-700 mb-2">
-            Your Offer Price
-          </label>
+        <label className="mt-5 block">
+          <span className="field-label">Your offer (₹)</span>
+          <input
+            type="number"
+            inputMode="numeric"
+            min="1"
+            max="1000000"
+            step="1"
+            required
+            autoFocus
+            value={offerPrice}
+            onChange={(e) => setOfferPrice(e.target.value)}
+            className="field text-2xl font-bold"
+          />
+        </label>
 
-          <div className="relative">
-            <span className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-500 font-medium">
-              ₹
-            </span>
-            <input
-              type="number"
-              value={offerPrice}
-              onChange={(e) => setOfferPrice(e.target.value)}
-              placeholder="Enter your offer"
-              disabled={(listing.status || "available").toLowerCase() !== "available"}
-              className="w-full pl-9 pr-4 py-3 rounded-2xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 text-slate-900 disabled:bg-slate-100 disabled:cursor-not-allowed"
-            />
-          </div>
+        <div className="mt-3 flex flex-wrap gap-2">
+          {suggestions(listing.price).map((amount) => (
+            <button
+              key={amount}
+              type="button"
+              onClick={() => setOfferPrice(String(amount))}
+              aria-pressed={offerPrice === String(amount)}
+              className="btn btn-quiet aria-pressed:border-leaf aria-pressed:bg-leaf-soft"
+            >
+              {formatPrice(amount)}
+            </button>
+          ))}
+        </div>
 
-          <p className="text-xs text-slate-500 mt-2">
-            Listed price: ₹{listing.price}. The seller can accept, reject, or counter your offer.
+        <p className="hint mt-3">The seller can accept, reject or suggest another price.</p>
+        {error && (
+          <p role="alert" className="mt-3 font-semibold text-chili">
+            {error}
           </p>
-        </div>
-
-        <div className="px-6 pb-6 flex gap-3">
-          <button
-            onClick={onClose}
-            className="flex-1 py-3 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-semibold transition"
-          >
-            Cancel
-          </button>
-
-          <button
-            onClick={handleSubmit}
-            disabled={loading || (listing.status || "available").toLowerCase() !== "available"}
-            className="flex-1 py-3 rounded-2xl bg-blue-600 hover:bg-blue-700 text-white font-semibold transition disabled:opacity-60 disabled:cursor-not-allowed"
-          >
-            {loading ? "Sending..." : "Send Offer"}
-          </button>
-        </div>
-      </div>
-    </div>
+        )}
+        <button type="submit" disabled={sending} className="btn btn-primary mt-5 w-full">
+          {sending ? "Sending..." : "Send offer"}
+        </button>
+      </form>
+    </Modal>
   );
 }

@@ -1,30 +1,23 @@
-import { Geist, Geist_Mono } from "next/font/google";
+import "@fontsource-variable/anek-latin/wdth.css";
 import "./globals.css";
 import AuthGate from "@/components/AuthGate";
-
-const geistSans = Geist({
-  variable: "--font-geist-sans",
-  subsets: ["latin"],
-});
-
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
-  subsets: ["latin"],
-});
+import BottomNav from "@/components/BottomNav";
+import Toaster from "@/components/Toaster";
 
 export const metadata = {
   title: "Bazaar@IITGN",
   description: "Buy and sell second-hand items within the IIT Gandhinagar community.",
 };
 
+export const viewport = { themeColor: "#0e6245" };
+
 export default function RootLayout({ children }) {
   return (
-    <html
-      lang="en"
-      className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
-    >
+    <html lang="en" className="h-full antialiased">
       <body className="min-h-full flex flex-col">
         <AuthGate>{children}</AuthGate>
+        <BottomNav />
+        <Toaster />
       </body>
     </html>
   );

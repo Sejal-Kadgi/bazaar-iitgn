@@ -3,9 +3,6 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import {
-  ShoppingBag,
-  ArrowLeft,
-  Shield,
   AlertTriangle,
   Trash2,
   Users,
@@ -19,15 +16,16 @@ import {
   XCircle,
   RotateCcw,
 } from "lucide-react";
+import SiteHeader from "@/components/SiteHeader";
 import ConfirmDialog from "@/components/ConfirmDialog";
 import { apiFetch, errorMessage } from "@/lib/api";
 import { clockTime, timeAgo } from "@/lib/time";
 
 const REPORT_STATUS = {
-  pending: { label: "New", className: "bg-red-100 text-red-700" },
+  pending: { label: "New", className: "bg-chili-soft text-chili" },
   reviewed: { label: "Under review", className: "bg-amber-100 text-amber-700" },
-  resolved: { label: "Resolved", className: "bg-emerald-100 text-emerald-700" },
-  dismissed: { label: "Dismissed", className: "bg-slate-200 text-slate-700" },
+  resolved: { label: "Resolved", className: "bg-leaf-soft text-leaf" },
+  dismissed: { label: "Dismissed", className: "bg-line " },
 };
 
 const LOG_TEXT = {
@@ -44,14 +42,14 @@ const LOG_TEXT = {
 };
 
 const COLORS = {
-  plain: "bg-white text-slate-700 border-slate-200 hover:bg-slate-100",
-  green: "bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100",
+  plain: "bg-white  border-line hover:bg-ground",
+  green: "bg-leaf-soft text-leaf border-leaf/30 hover:bg-leaf-soft",
   amber: "bg-amber-50 text-amber-700 border-amber-200 hover:bg-amber-100",
-  red: "bg-red-50 text-red-600 border-red-200 hover:bg-red-100",
+  red: "bg-chili-soft text-chili border-chili/30 hover:bg-chili-soft",
 };
 
 const buttonClass = (color) =>
-  `flex items-center gap-2 px-3 py-2 rounded-xl border text-sm transition ${COLORS[color]}`;
+  `flex items-center gap-2 px-3 py-2 rounded-lg border text-sm transition ${COLORS[color]}`;
 
 function ActionButton({ icon: Icon, color = "plain", children, ...props }) {
   return (
@@ -64,12 +62,12 @@ function ActionButton({ icon: Icon, color = "plain", children, ...props }) {
 
 function StatCard({ icon: Icon, color, label, value }) {
   return (
-    <div className="bg-white rounded-3xl border border-slate-200 shadow-sm p-5">
+    <div className="panel p-5">
       <div className="flex items-center gap-3 mb-3">
         <Icon className={`w-6 h-6 ${color}`} />
-        <h2 className="font-semibold text-slate-800">{label}</h2>
+        <h2 className="font-semibold">{label}</h2>
       </div>
-      <p className="text-3xl font-bold text-slate-900">{value}</p>
+      <p className="text-3xl font-bold">{value}</p>
     </div>
   );
 }
@@ -183,44 +181,16 @@ export default function AdminPage() {
   );
 
   return (
-    <div className="min-h-screen bg-slate-50">
-      <header className="bg-white border-b border-slate-200 sticky top-0 z-50">
-        <div className="max-w-7xl mx-auto px-4 py-4 flex items-center justify-between">
-          <Link
-            href="/home"
-            className="flex items-center gap-3 text-2xl font-bold text-slate-900"
-          >
-            <ShoppingBag className="w-8 h-8 text-blue-600" />
-            <span>Bazaar@IITGN</span>
-          </Link>
+    <div className="min-h-screen">
+      <SiteHeader />
 
-          <Link
-            href="/home"
-            className="flex items-center gap-2 text-slate-600 hover:text-blue-600 font-medium"
-          >
-            <ArrowLeft className="w-5 h-5" />
-            <span className="hidden sm:inline">Back to Home</span>
-            <span className="sm:hidden">Home</span>
-          </Link>
-        </div>
-      </header>
-
-      <main className="max-w-7xl mx-auto px-4 py-8">
-        <div className="bg-gradient-to-r from-emerald-600 via-emerald-500 to-blue-600 rounded-3xl p-8 text-white shadow-lg mb-8">
-          <div className="flex items-center gap-3 mb-3">
-            <Shield className="w-8 h-8" />
-            <h1 className="text-3xl md:text-4xl font-bold">Admin Panel</h1>
-          </div>
-          <p className="text-emerald-100 text-base md:text-lg max-w-2xl">
-            Monitor reports, moderate suspicious listings, and manage platform users
-            to maintain trust and safety within Bazaar@IITGN.
-          </p>
-        </div>
+      <main className="max-w-6xl mx-auto px-4 py-8">
+        <h1 className="mb-6 text-2xl font-bold sm:text-3xl">Admin</h1>
 
         {error && (
           <div
             role="alert"
-            className="mb-6 p-4 rounded-2xl bg-red-50 border border-red-200 text-red-700 flex items-center justify-between gap-4"
+            className="mb-6 p-4 rounded-lg bg-chili-soft border border-chili/30 text-chili flex items-center justify-between gap-4"
           >
             {error}
             <button type="button" onClick={refresh} className="font-semibold underline">
@@ -230,21 +200,21 @@ export default function AdminPage() {
         )}
 
         {!data ? (
-          <p className="text-slate-500">{error ? "" : "Loading..."}</p>
+          <p className="text-muted">{error ? "" : "Loading..."}</p>
         ) : (
           <>
             <section className="grid grid-cols-2 lg:grid-cols-4 gap-5 mb-8">
               <StatCard icon={AlertTriangle} color="text-amber-500" label="Open Reports" value={openReports.length} />
-              <StatCard icon={FileWarning} color="text-red-500" label="All Reports" value={reports.length} />
-              <StatCard icon={Package} color="text-blue-600" label="Total Listings" value={data.listings.length} />
-              <StatCard icon={Users} color="text-emerald-600" label="Users" value={data.users.length} />
+              <StatCard icon={FileWarning} color="text-chili" label="All Reports" value={reports.length} />
+              <StatCard icon={Package} color="text-leaf" label="Total Listings" value={data.listings.length} />
+              <StatCard icon={Users} color="text-leaf" label="Users" value={data.users.length} />
             </section>
 
             <div className="grid lg:grid-cols-3 gap-6">
               <div className="lg:col-span-2 space-y-6 min-w-0">
-                <section className="bg-white rounded-3xl border border-slate-200 shadow-sm p-6">
+                <section className="panel p-6">
                   <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
-                    <h2 className="text-2xl font-bold text-slate-900">Reports</h2>
+                    <h2 className="text-2xl font-bold">Reports</h2>
                     <div className="flex gap-2">
                       {[false, true].map((closed) => (
                         <button
@@ -252,10 +222,10 @@ export default function AdminPage() {
                           type="button"
                           aria-pressed={showClosed === closed}
                           onClick={() => setShowClosed(closed)}
-                          className={`px-4 py-2 rounded-xl text-sm font-medium transition ${
+                          className={`px-4 py-2 rounded-lg text-sm font-medium transition ${
                             showClosed === closed
-                              ? "bg-blue-600 text-white"
-                              : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                              ? "bg-leaf text-white"
+                              : "bg-ground  hover:bg-line"
                           }`}
                         >
                           {closed
@@ -268,7 +238,7 @@ export default function AdminPage() {
 
                   <div className="space-y-4">
                     {shownReports.length === 0 && (
-                      <p className="text-slate-500">
+                      <p className="text-muted">
                         {showClosed ? "No closed reports yet." : "Nothing to check. All reports are handled."}
                       </p>
                     )}
@@ -283,29 +253,29 @@ export default function AdminPage() {
                       return (
                         <article
                           key={report._id}
-                          className="bg-slate-50 border border-slate-200 rounded-2xl p-4"
+                          className="rounded-lg border border-line bg-ground p-4"
                         >
                           <div className="flex items-start justify-between gap-4">
                             <div className="min-w-0 break-words">
-                              <h3 className="font-semibold text-slate-900">
+                              <h3 className="font-semibold">
                                 {isListing ? title : `User: ${title}`}
                                 {report.listing_exists && report.listing_price != null &&
                                   ` · ₹${report.listing_price}`}
                               </h3>
                               {isListing && (
-                                <p className="text-sm text-slate-500 mt-1">
+                                <p className="text-sm text-muted mt-1">
                                   Seller: {report.target_owner || "Unknown"}
                                   {!report.listing_exists && " · item deleted"}
                                   {report.listing_hidden && " · currently hidden"}
                                 </p>
                               )}
-                              <p className="text-sm text-red-600 mt-2">Reason: {report.reason}</p>
+                              <p className="text-sm text-chili mt-2">Reason: {report.reason}</p>
                               {report.description && (
-                                <p className="text-sm text-slate-700 mt-1 whitespace-pre-wrap">
+                                <p className="text-sm mt-1 whitespace-pre-wrap">
                                   {report.description}
                                 </p>
                               )}
-                              <p className="text-xs text-slate-500 mt-2">
+                              <p className="text-xs text-muted mt-2">
                                 Reported by {report.reporter_email} · {timeAgo(report.created_at)}
                               </p>
                             </div>
@@ -367,24 +337,24 @@ export default function AdminPage() {
                   </div>
                 </section>
 
-                <section className="bg-white rounded-3xl border border-slate-200 shadow-sm p-6">
-                  <h2 className="text-2xl font-bold text-slate-900">Hidden Listings</h2>
-                  <p className="text-sm text-slate-500 mt-1 mb-5">
+                <section className="panel p-6">
+                  <h2 className="text-2xl font-bold">Hidden Listings</h2>
+                  <p className="text-sm text-muted mt-1 mb-5">
                     Items with three open reports are hidden automatically. Showing one again
                     dismisses its open reports.
                   </p>
                   <div className="space-y-4">
                     {hiddenListings.length === 0 && (
-                      <p className="text-slate-500">No hidden listings.</p>
+                      <p className="text-muted">No hidden listings.</p>
                     )}
                     {hiddenListings.map((item) => (
                       <div
                         key={item.id}
-                        className="bg-slate-50 border border-slate-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4"
+                        className="rounded-lg border border-line bg-ground p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4"
                       >
                         <div className="min-w-0 break-words">
-                          <h3 className="font-semibold text-slate-900">{item.title}</h3>
-                          <p className="text-sm text-slate-500 mt-1">Seller: {item.owner_email}</p>
+                          <h3 className="font-semibold">{item.title}</h3>
+                          <p className="text-sm text-muted mt-1">Seller: {item.owner_email}</p>
                         </div>
                         <div className="flex gap-2 flex-wrap">
                           <ActionButton icon={Eye} color="green" onClick={() => run("PUT", `/admin/listing/unhide/${item.id}`)}>
@@ -399,54 +369,54 @@ export default function AdminPage() {
                   </div>
                 </section>
 
-                <section className="bg-white rounded-3xl border border-slate-200 shadow-sm p-6">
-                  <h2 className="text-2xl font-bold text-slate-900 mb-5">Admin History</h2>
-                  {data.log.length === 0 && <p className="text-slate-500">No actions yet.</p>}
+                <section className="panel p-6">
+                  <h2 className="text-2xl font-bold mb-5">Admin History</h2>
+                  {data.log.length === 0 && <p className="text-muted">No actions yet.</p>}
                   <ul className="space-y-3 max-h-96 overflow-y-auto">
                     {data.log.map((entry) => (
-                      <li key={entry.id} className="text-sm text-slate-700 break-words">
+                      <li key={entry.id} className="text-sm break-words">
                         <span className="font-medium">{entry.admin_email}</span>{" "}
                         {LOG_TEXT[entry.action] || entry.action}{" "}
                         <span className="font-medium">{entry.target}</span>
                         {entry.note && ` (${entry.note})`}
-                        <span className="text-slate-500"> · {clockTime(entry.created_at)}</span>
+                        <span className="text-muted"> · {clockTime(entry.created_at)}</span>
                       </li>
                     ))}
                   </ul>
                 </section>
               </div>
 
-              <section className="bg-white rounded-3xl border border-slate-200 shadow-sm p-6 h-fit min-w-0">
-                <h2 className="text-2xl font-bold text-slate-900 mb-4">Manage Users</h2>
+              <section className="panel p-6 h-fit min-w-0">
+                <h2 className="text-2xl font-bold mb-4">Manage Users</h2>
                 <input
                   type="search"
                   value={userSearch}
                   onChange={(e) => setUserSearch(e.target.value)}
                   placeholder="Search name or email"
                   aria-label="Search users"
-                  className="w-full mb-4 px-4 py-2 rounded-xl border border-slate-300 text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  className="w-full mb-4 px-4 py-2 rounded-lg border border-line"
                 />
 
                 <div className="space-y-4">
-                  {shownUsers.length === 0 && <p className="text-slate-500">No one found.</p>}
+                  {shownUsers.length === 0 && <p className="text-muted">No one found.</p>}
                   {shownUsers.map((user) => (
                     <div
                       key={user.id}
-                      className="bg-slate-50 border border-slate-200 rounded-2xl p-4 break-words"
+                      className="rounded-lg border border-line bg-ground p-4 break-words"
                     >
-                      <h3 className="font-semibold text-slate-900">
+                      <h3 className="font-semibold">
                         {user.full_name || user.email.split("@")[0]}
                       </h3>
-                      <p className="text-sm text-slate-500 mt-1">{user.email}</p>
+                      <p className="text-sm text-muted mt-1">{user.email}</p>
                       <div className="flex gap-2 mt-3 flex-wrap">
-                        <span className="px-3 py-1 rounded-full text-xs font-medium bg-blue-100 text-blue-700">
+                        <span className="px-3 py-1 rounded-full text-xs font-medium bg-leaf-soft text-leaf">
                           {user.role}
                         </span>
                         <span
                           className={`px-3 py-1 rounded-full text-xs font-medium ${
                             user.banned
-                              ? "bg-red-100 text-red-700"
-                              : "bg-emerald-100 text-emerald-700"
+                              ? "bg-chili-soft text-chili"
+                              : "bg-leaf-soft text-leaf"
                           }`}
                         >
                           {user.banned ? "Suspended" : "Active"}

@@ -1,5 +1,4 @@
-import Link from "next/link";
-import { ArrowLeft, ShoppingBag } from "lucide-react";
+import SiteHeader from "@/components/SiteHeader";
 
 export const metadata = { title: "Safety and Rules | Bazaar@IITGN" };
 
@@ -49,38 +48,19 @@ const sections = [
 
 export default function SafetyPage() {
   return (
-    <div className="min-h-screen bg-slate-50">
-      <header className="sticky top-0 z-50 bg-white border-b border-slate-200">
-        <div className="max-w-3xl mx-auto px-4 py-4 flex items-center justify-between gap-4">
-          <Link href="/home" className="flex items-center gap-3 text-xl font-bold text-slate-900">
-            <ShoppingBag className="w-7 h-7 text-blue-600" />
-            <span>Bazaar@IITGN</span>
-          </Link>
-          <Link
-            href="/home"
-            className="flex items-center gap-2 text-slate-600 hover:text-blue-600 font-medium"
-          >
-            <ArrowLeft className="w-5 h-5" />
-            Home
-          </Link>
-        </div>
-      </header>
-
-      <main className="max-w-3xl mx-auto px-4 py-8">
-        <h1 className="text-3xl font-bold text-slate-900">Safety and Rules</h1>
-        <p className="text-slate-600 mt-2">
+    <div className="min-h-screen">
+      <SiteHeader back="/home" title="Safety and rules" />
+      <main className="mx-auto max-w-2xl px-4 pb-12 pt-6">
+        <h1 className="text-3xl font-bold">Safety and rules</h1>
+        <p className="mt-2 text-lg text-muted">
           Bazaar helps students find each other. It does not check items or handle payments, so
           please take a minute to read this.
         </p>
-
-        <div className="space-y-5 mt-6">
+        <div className="mt-6 divide-y divide-line border-t border-line">
           {sections.map((section) => (
-            <section
-              key={section.title}
-              className="bg-white rounded-3xl border border-slate-200 shadow-sm p-6"
-            >
-              <h2 className="text-xl font-bold text-slate-900">{section.title}</h2>
-              <ul className="list-disc pl-5 mt-3 space-y-2 text-slate-700">
+            <section key={section.title} className="py-6">
+              <h2 className="text-xl font-bold">{section.title}</h2>
+              <ul className="mt-2 list-disc space-y-1.5 pl-5 marker:text-leaf">
                 {section.points.map((point) => (
                   <li key={point}>{point}</li>
                 ))}

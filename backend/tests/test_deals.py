@@ -223,3 +223,21 @@ def test_indexes_can_be_created_repeatedly():
     create_indexes(db)
     create_indexes(db)
     assert db.users.index_information()["email_1"]["unique"]
+
+
+def test_offers_and_chats_show_the_item(api, people, listing_id):
+    photo = "https://res.cloudinary.com/demo/image/upload/v1/a.jpg"
+    api.put(f"/listings/{listing_id}", json={"images": [photo, photo + "2"]}, headers=people["seller"])
+    api.post("/offers/create", json={"listing_id": listing_id, "offer_price": 5}, headers=people["buyer"])
+    api.post("/chat/conversation", json={"listing_id": listing_id}, headers=people["buyer"])
+
+    offer = api.get(f"/offers/buyer/{BUYER}", headers=people["buyer"]).json()[0]
+    assert (offer["listing_image"], "contact" in offer) == (photo, False)
+
+    def chat():
+        return api.get(f"/chat/user/{BUYER}", headers=people["buyer"]).json()["conversations"][0]
+
+    assert (chat()["listing_image"], chat()["listing_status"]) == (photo, "available")
+    assert chat()["listing_price"] > 0
+    api.delete(f"/listings/{listing_id}", headers=people["seller"])
+    assert (chat()["listing_title"], chat()["listing_price"]) == ("Removed item", None)
