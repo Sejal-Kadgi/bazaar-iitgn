@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { ChevronLeft, ChevronRight, Upload, X } from "lucide-react";
+import { Camera, ChevronLeft, ChevronRight, X } from "lucide-react";
 import ListingImage from "@/components/ListingImage";
 import { MAX_PHOTOS } from "@/lib/constants";
 import { compressPhoto } from "@/lib/images";
@@ -48,11 +48,11 @@ export default function PhotoPicker({ photos, onChange, disabled }) {
     });
 
   const smallButton =
-    "w-9 h-9 rounded-full bg-white/95 shadow flex items-center justify-center text-slate-700 hover:bg-white disabled:opacity-40";
+    "w-10 h-10 rounded-full bg-white/95 shadow-sm flex items-center justify-center hover:bg-white disabled:opacity-40";
 
   return (
     <fieldset disabled={disabled || preparing}>
-      <legend className="block text-sm font-medium text-slate-700 mb-2">
+      <legend className="field-label">
         Photos ({photos.length} of {MAX_PHOTOS})
       </legend>
 
@@ -61,16 +61,16 @@ export default function PhotoPicker({ photos, onChange, disabled }) {
           {photos.map((photo, index) => (
             <li
               key={photo.id}
-              className="relative rounded-2xl overflow-hidden border border-slate-200 bg-slate-100"
+              className="relative overflow-hidden rounded-lg bg-line"
             >
               <ListingImage
                 src={photo.preview || photo.url}
                 width={400}
                 alt={`Photo ${index + 1}`}
-                className="w-full h-36 object-cover"
+                className="aspect-square w-full object-cover"
               />
               {index === 0 && (
-                <span className="absolute top-2 left-2 bg-blue-600 text-white text-xs font-semibold px-2 py-1 rounded-full">
+                <span className="absolute top-2 left-2 rounded-md bg-ink px-2 text-sm font-semibold text-white">
                   Cover
                 </span>
               )}
@@ -110,12 +110,12 @@ export default function PhotoPicker({ photos, onChange, disabled }) {
       )}
 
       {room > 0 && (
-        <label className="border-2 border-dashed border-slate-300 rounded-3xl p-8 flex flex-col items-center justify-center text-center cursor-pointer hover:border-blue-400 hover:bg-blue-50 focus-within:ring-2 focus-within:ring-blue-500 transition">
-          <Upload className="w-8 h-8 text-blue-500 mb-3" />
-          <span className="font-medium text-slate-700">
+        <label className="flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-[#a9b9b0] p-6 text-center transition-colors focus-within:border-leaf hover:border-leaf hover:bg-leaf-soft">
+          <Camera className="mb-2 h-8 w-8 text-leaf" aria-hidden="true" />
+          <span className="font-semibold">
             {preparing ? "Preparing photos..." : photos.length ? "Add more photos" : "Add photos"}
           </span>
-          <span className="text-sm text-slate-500 mt-1">
+          <span className="mt-1 text-sm text-muted">
             JPG, PNG or WebP. Large photos are made smaller for you.
           </span>
           <input
@@ -129,12 +129,12 @@ export default function PhotoPicker({ photos, onChange, disabled }) {
       )}
 
       {photos.length > 1 && (
-        <p className="text-xs text-slate-500 mt-2">
+        <p className="hint">
           The first photo is the cover. Use the arrows to change the order.
         </p>
       )}
       {message && (
-        <p role="alert" className="text-sm text-red-600 mt-2">
+        <p role="alert" className="mt-2 font-semibold text-chili">
           {message}
         </p>
       )}

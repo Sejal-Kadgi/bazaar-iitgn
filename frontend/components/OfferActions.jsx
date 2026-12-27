@@ -1,48 +1,37 @@
 "use client";
 
 import { useState } from "react";
+import { Pill } from "@/components/ui";
 import { apiFetch, errorMessage } from "@/lib/api";
+import { formatPrice } from "@/lib/format";
+import { showToast } from "@/lib/toast";
 
-const styles = {
-  green: "bg-emerald-100 hover:bg-emerald-200 text-emerald-700",
-  red: "bg-red-100 hover:bg-red-200 text-red-700",
-  blue: "bg-blue-100 hover:bg-blue-200 text-blue-700",
-  purple: "bg-purple-100 hover:bg-purple-200 text-purple-700",
+const OFFER_STATUS = {
+  pending: ["Offer open", "yellow"],
+  countered: ["New price suggested", "yellow"],
+  accepted: ["Deal agreed", "green"],
+  completed: ["Completed", "green"],
+  rejected: ["Rejected", "red"],
+  withdrawn: ["Withdrawn", "grey"],
+  cancelled: ["Cancelled", "grey"],
 };
 
-function ActionButton({ color, ...props }) {
-  return (
-    <button
-      type="button"
-      className={`px-4 py-2 rounded-2xl font-medium transition disabled:opacity-50 ${styles[color]}`}
-      {...props}
-    />
-  );
-}
-
-export const OFFER_STATUS = {
-  pending: { label: "Pending", className: "bg-amber-100 text-amber-700" },
-  countered: { label: "Countered", className: "bg-blue-100 text-blue-700" },
-  accepted: { label: "Accepted", className: "bg-emerald-100 text-emerald-700" },
-  completed: { label: "Completed", className: "bg-purple-100 text-purple-700" },
-  rejected: { label: "Rejected", className: "bg-red-100 text-red-700" },
-  withdrawn: { label: "Withdrawn", className: "bg-slate-200 text-slate-700" },
-  cancelled: { label: "Cancelled", className: "bg-slate-200 text-slate-700" },
+const DONE = {
+  accept: "Deal agreed. Use the chat to arrange pickup.",
+  counter: "New price sent",
+  complete: "Deal completed",
+  cancel: "Deal cancelled",
 };
 
 export function OfferStatus({ status }) {
-  const { label, className } = OFFER_STATUS[status] || OFFER_STATUS.pending;
-  return (
-    <span className={`px-3 py-1 rounded-full text-xs font-medium w-fit ${className}`}>
-      {label}
-    </span>
-  );
+  const [label, color] = OFFER_STATUS[status] || OFFER_STATUS.pending;
+  return <Pill color={color}>{label}</Pill>;
 }
 
 // Shows only what this person can do with the offer right now.
 export default function OfferActions({ offer, userEmail, onChanged }) {
   const [counterPrice, setCounterPrice] = useState("");
-  const [cancelling, setCancelling] = useState(false);
+  const [mode, setMode] = useState(""); // "counter" or "cancel" while that form is open
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -68,8 +57,9 @@ export default function OfferActions({ offer, userEmail, onChanged }) {
         if (res.status === 409) onChanged();
         return;
       }
+      showToast(DONE[action] || (isMyTurn ? "Offer rejected" : "Offer withdrawn"));
       setCounterPrice("");
-      setCancelling(false);
+      setMode("");
       onChanged();
     } catch {
       setError("Could not reach the server. Please try again.");
@@ -85,95 +75,153 @@ export default function OfferActions({ offer, userEmail, onChanged }) {
 
   return (
     <div className="space-y-3">
-      {isMyTurn && (
-        <div className="flex flex-wrap gap-3 items-center">
-          <ActionButton color="green" disabled={busy} onClick={() => send("accept")}>
-            Accept ₹{offer.current_price}
-          </ActionButton>
-          <ActionButton color="red" disabled={busy} onClick={() => send("reject")}>
+      {isMyTurn && mode !== "counter" && (
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            className="btn btn-primary"
+            disabled={busy}
+            onClick={() => send("accept")}
+          >
+            Accept {formatPrice(offer.current_price)}
+          </button>
+          <button
+            type="button"
+            className="btn btn-quiet"
+            disabled={busy}
+            onClick={() => setMode("counter")}
+          >
+            Suggest a price
+          </button>
+          <button
+            type="button"
+            className="btn btn-danger"
+            disabled={busy}
+            onClick={() => send("reject")}
+          >
             Reject
-          </ActionButton>
-          <form onSubmit={sendCounter} className="flex gap-2">
+          </button>
+        </div>
+      )}
+
+      {isMyTurn && mode === "counter" && (
+        <form onSubmit={sendCounter} className="flex flex-wrap items-end gap-2">
+          <label>
+            <span className="field-label">Your price (₹)</span>
             <input
               type="number"
+              inputMode="numeric"
               min="1"
               max="1000000"
+              step="1"
               required
-              aria-label="Counter price"
-              placeholder="Counter price"
+              autoFocus
               value={counterPrice}
               onChange={(e) => setCounterPrice(e.target.value)}
-              className="w-36 px-3 py-2 rounded-2xl border border-slate-300 bg-white text-slate-900 text-sm"
+              className="field w-36"
             />
-            <button
-              type="submit"
-              disabled={busy}
-              className={`px-4 py-2 rounded-2xl font-medium transition disabled:opacity-50 ${styles.blue}`}
-            >
-              Counter
-            </button>
-          </form>
-        </div>
+          </label>
+          <button type="submit" disabled={busy} className="btn btn-primary min-h-12">
+            Send price
+          </button>
+          <button type="button" onClick={() => setMode("")} className="btn btn-quiet min-h-12">
+            Go back
+          </button>
+        </form>
       )}
 
       {isOpen && !isMyTurn && (
-        <div className="flex flex-wrap gap-3 items-center">
-          <p className="text-sm text-amber-700 font-medium">Waiting for the {other} to reply.</p>
-          <ActionButton color="red" disabled={busy} onClick={() => send("reject")}>
+        <div className="flex flex-wrap items-center gap-3">
+          <p>Waiting for the {other} to reply.</p>
+          <button
+            type="button"
+            className="btn btn-danger"
+            disabled={busy}
+            onClick={() => send("reject")}
+          >
             Withdraw
-          </ActionButton>
+          </button>
         </div>
       )}
 
-      {offer.status === "accepted" && !cancelling && (
+      {offer.status === "accepted" && mode !== "cancel" && (
         <>
-          <p className="text-sm text-emerald-700 font-medium">
-            Deal agreed at ₹{offer.current_price}. Use the chat to arrange pickup.
+          <p>
+            Agreed at <strong>{formatPrice(offer.current_price)}</strong>. Use the chat to arrange
+            pickup.{isSeller && " Mark it complete after the exchange."}
           </p>
           {offer.seller_contact && (
-            <p className="text-sm text-slate-700">Seller contact: {offer.seller_contact}</p>
+            <p>
+              Seller contact: <strong>{offer.seller_contact}</strong>
+            </p>
           )}
-          <div className="flex flex-wrap gap-3">
+          <div className="flex flex-wrap gap-2">
             {isSeller && (
-              <ActionButton color="purple" disabled={busy} onClick={() => send("complete")}>
-                Mark Complete
-              </ActionButton>
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={busy}
+                onClick={() => send("complete")}
+              >
+                Mark complete
+              </button>
             )}
-            <ActionButton color="red" disabled={busy} onClick={() => setCancelling(true)}>
-              Cancel Deal
-            </ActionButton>
+            <button
+              type="button"
+              className="btn btn-danger"
+              disabled={busy}
+              onClick={() => setMode("cancel")}
+            >
+              Cancel deal
+            </button>
           </div>
         </>
       )}
 
-      {offer.status === "accepted" && cancelling && (
-        <div className="bg-red-50 border border-red-200 rounded-2xl p-4 space-y-3">
-          <label className="block text-sm text-slate-700">
-            Why are you cancelling? The {other} will see this. (optional)
+      {offer.status === "accepted" && mode === "cancel" && (
+        <div className="space-y-3 rounded-lg bg-chili-soft p-4">
+          <label className="block">
+            <span className="field-label">
+              Why are you cancelling? The {other} will see this. (optional)
+            </span>
             <input
               type="text"
               maxLength={300}
               value={reason}
               onChange={(e) => setReason(e.target.value)}
-              className="mt-2 w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-slate-900"
+              className="field"
             />
           </label>
-          <div className="flex flex-wrap gap-3">
-            <ActionButton color="red" disabled={busy} onClick={() => send("cancel", { reason })}>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              className="btn btn-danger-solid"
+              disabled={busy}
+              onClick={() => send("cancel", { reason })}
+            >
               Yes, cancel the deal
-            </ActionButton>
-            <ActionButton color="blue" disabled={busy} onClick={() => setCancelling(false)}>
+            </button>
+            <button
+              type="button"
+              className="btn btn-quiet"
+              disabled={busy}
+              onClick={() => setMode("")}
+            >
               Keep the deal
-            </ActionButton>
+            </button>
           </div>
         </div>
       )}
 
       {offer.status === "cancelled" && offer.cancel_reason && (
-        <p className="text-sm text-slate-600">Reason: {offer.cancel_reason}</p>
+        <p className="text-muted">Reason: {offer.cancel_reason}</p>
       )}
 
-      {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
+      {error && (
+        <p role="alert" className="font-semibold text-chili">
+          {error}
+        </p>
+      )}
     </div>
   );
 }

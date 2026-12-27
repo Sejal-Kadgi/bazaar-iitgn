@@ -3,13 +3,16 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { Send } from "lucide-react";
+import { EmptyState } from "@/components/ui";
 import { WS_BASE } from "@/lib/config";
 import { apiFetch, getToken } from "@/lib/api";
-import { clockTime } from "@/lib/time";
+import { dayName, timeOfDay } from "@/lib/time";
 
 const RETRY_DELAY = 3000;
+const BUYER_STARTERS = ["Is this still available?", "Can I see it today?", "Where can we meet?"];
+const SELLER_STARTERS = ["Yes, it is available.", "When can you come to see it?"];
 
-export default function ChatRoom({ conversationId, userEmail }) {
+export default function ChatRoom({ conversationId, userEmail, chat }) {
   const [messages, setMessages] = useState([]);
   const [status, setStatus] = useState("loading"); // loading, ready, missing
   const [connected, setConnected] = useState(false);
@@ -17,6 +20,7 @@ export default function ChatRoom({ conversationId, userEmail }) {
   const [error, setError] = useState("");
   const endRef = useRef(null);
   const socketRef = useRef(null);
+  const inputRef = useRef(null);
 
   useEffect(() => {
     let active = true;
@@ -84,7 +88,7 @@ export default function ChatRoom({ conversationId, userEmail }) {
   }, [conversationId]);
 
   useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    endRef.current?.scrollIntoView({ block: "nearest" });
   }, [messages]);
 
   const handleSend = (e) => {
@@ -97,29 +101,59 @@ export default function ChatRoom({ conversationId, userEmail }) {
   };
 
   if (status === "missing") {
-    return <p role="alert" className="text-slate-600">This conversation is not available.</p>;
+    return <EmptyState title="This chat is not available" action="All messages" href="/chat" />;
   }
 
+  const suggestions = chat?.my_role === "seller" ? SELLER_STARTERS : BUYER_STARTERS;
+
   return (
-    <>
-      <div className="h-[50vh] min-h-[280px] overflow-y-auto space-y-4 mb-4" aria-live="polite">
-        {status === "loading" && <p className="text-slate-500">Loading messages...</p>}
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div
+        className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4"
+        aria-live="polite"
+      >
+        {status === "loading" && <p className="text-muted">Loading messages...</p>}
         {status === "ready" && messages.length === 0 && (
-          <p className="text-slate-500 text-center pt-16">No messages yet. Send the first one.</p>
+          <div className="pt-8 text-center">
+            <p className="font-bold">Say hello</p>
+            <p className="text-muted">Tap a question to start, or write your own.</p>
+            <div className="mx-auto mt-4 flex max-w-md flex-wrap justify-center gap-2">
+              {suggestions.map((text) => (
+                <button
+                  key={text}
+                  type="button"
+                  onClick={() => {
+                    setMessageText(text);
+                    inputRef.current?.focus();
+                  }}
+                  className="btn btn-quiet"
+                >
+                  {text}
+                </button>
+              ))}
+            </div>
+          </div>
         )}
-        {messages.map((message) => {
+        {messages.map((message, index) => {
           const isMine = message.sender_email === userEmail;
+          const day = dayName(message.timestamp);
+          const isNewDay = index === 0 || day !== dayName(messages[index - 1].timestamp);
           return (
-            <div key={message._id} className={`flex ${isMine ? "justify-end" : "justify-start"}`}>
-              <div
-                className={`max-w-[75%] px-4 py-3 rounded-2xl ${
-                  isMine ? "bg-blue-600 text-white" : "bg-slate-100 text-slate-800"
-                }`}
-              >
-                <p className="text-sm whitespace-pre-wrap break-words">{message.content}</p>
-                <p className={`text-xs mt-2 ${isMine ? "text-blue-100" : "text-slate-500"}`}>
-                  {clockTime(message.timestamp)}
-                </p>
+            <div key={message._id}>
+              {isNewDay && <p className="my-4 text-center text-sm font-semibold text-muted">{day}</p>}
+              <div className={`mb-2 flex ${isMine ? "justify-end" : "justify-start"}`}>
+                <div
+                  className={`max-w-[80%] rounded-2xl px-3.5 py-2 ${
+                    isMine
+                      ? "rounded-br-sm bg-leaf text-white"
+                      : "rounded-bl-sm border border-line bg-white"
+                  }`}
+                >
+                  <p className="whitespace-pre-wrap break-words">{message.content}</p>
+                  <p className={`text-right text-xs ${isMine ? "text-white/80" : "text-muted"}`}>
+                    {timeOfDay(message.timestamp)}
+                  </p>
+                </div>
               </div>
             </div>
           );
@@ -127,34 +161,40 @@ export default function ChatRoom({ conversationId, userEmail }) {
         <div ref={endRef} />
       </div>
 
-      {error && <p role="alert" className="text-sm text-red-600 mb-3">{error}</p>}
-
-      <p className="text-xs text-slate-500 mb-3">
-        Never share an OTP or UPI PIN, and do not pay in advance.{" "}
-        <Link href="/safety" className="text-blue-600 hover:underline">
-          Safety tips
-        </Link>
-      </p>
-
-      <form onSubmit={handleSend} className="border-t border-slate-200 pt-4 flex gap-3">
-        <input
-          type="text"
-          aria-label="Message"
-          value={messageText}
-          onChange={(e) => setMessageText(e.target.value)}
-          placeholder={connected ? "Type your message..." : "Connecting..."}
-          maxLength={2000}
-          className="flex-1 min-w-0 px-4 py-3 rounded-2xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500 text-black"
-        />
-        <button
-          type="submit"
-          disabled={!connected || !messageText.trim()}
-          className="px-5 py-3 rounded-2xl bg-blue-600 hover:bg-blue-700 disabled:bg-blue-300 text-white font-medium flex items-center gap-2 transition"
-        >
-          <Send className="w-5 h-5" />
-          Send
-        </button>
-      </form>
-    </>
+      <div className="border-t border-line bg-white p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+        {error && (
+          <p role="alert" className="mb-2 font-semibold text-chili">
+            {error}
+          </p>
+        )}
+        <form onSubmit={handleSend} className="flex gap-2">
+          <input
+            ref={inputRef}
+            type="text"
+            aria-label="Message"
+            autoComplete="off"
+            value={messageText}
+            onChange={(e) => setMessageText(e.target.value)}
+            placeholder={connected ? "Type your message..." : "Connecting..."}
+            maxLength={2000}
+            className="field min-w-0 flex-1"
+          />
+          <button
+            type="submit"
+            disabled={!connected || !messageText.trim()}
+            className="btn btn-primary min-h-12"
+          >
+            <Send className="h-5 w-5" aria-hidden="true" />
+            <span className="max-sm:sr-only">Send</span>
+          </button>
+        </form>
+        <p className="mt-2 text-sm text-muted">
+          Never share an OTP or UPI PIN, and do not pay in advance.{" "}
+          <Link href="/safety" className="link">
+            Safety tips
+          </Link>
+        </p>
+      </div>
+    </div>
   );
 }

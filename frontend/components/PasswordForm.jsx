@@ -3,9 +3,6 @@
 import { useState } from "react";
 import { apiFetch, errorMessage, saveSession } from "@/lib/api";
 
-const inputClass =
-  "w-full border border-slate-300 rounded-xl px-4 py-3 outline-none focus:ring-2 focus:ring-blue-500 text-black bg-white";
-
 export default function PasswordForm({ hasPassword, onSaved, onCancel }) {
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
@@ -49,7 +46,7 @@ export default function PasswordForm({ hasPassword, onSaved, onCancel }) {
     <form onSubmit={handleSubmit} className="space-y-4">
       {hasPassword && (
         <div>
-          <label htmlFor="current-password" className="block text-sm font-medium text-slate-700 mb-2">
+          <label htmlFor="current-password" className="field-label">
             Current password
           </label>
           <input
@@ -58,16 +55,16 @@ export default function PasswordForm({ hasPassword, onSaved, onCancel }) {
             autoComplete="current-password"
             value={currentPassword}
             onChange={(e) => setCurrentPassword(e.target.value)}
-            className={inputClass}
+            className="field"
           />
-          <p className="text-xs text-slate-500 mt-1">
+          <p className="hint">
             Forgot it? Log in with Google and leave this empty.
           </p>
         </div>
       )}
 
       <div>
-        <label htmlFor="new-password" className="block text-sm font-medium text-slate-700 mb-2">
+        <label htmlFor="new-password" className="field-label">
           New password (at least 8 characters)
         </label>
         <input
@@ -78,12 +75,12 @@ export default function PasswordForm({ hasPassword, onSaved, onCancel }) {
           required
           value={newPassword}
           onChange={(e) => setNewPassword(e.target.value)}
-          className={inputClass}
+          className="field"
         />
       </div>
 
       <div>
-        <label htmlFor="repeat-password" className="block text-sm font-medium text-slate-700 mb-2">
+        <label htmlFor="repeat-password" className="field-label">
           Repeat new password
         </label>
         <input
@@ -93,24 +90,24 @@ export default function PasswordForm({ hasPassword, onSaved, onCancel }) {
           required
           value={repeatPassword}
           onChange={(e) => setRepeatPassword(e.target.value)}
-          className={inputClass}
+          className="field"
         />
       </div>
 
-      {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
+      {error && <p role="alert" className="font-semibold text-chili">{error}</p>}
 
       <div className="flex gap-3">
         <button
           type="button"
           onClick={onCancel}
-          className="flex-1 border border-slate-300 rounded-xl py-3 font-medium text-slate-700 hover:bg-slate-50"
+          className="btn btn-quiet flex-1"
         >
           Cancel
         </button>
         <button
           type="submit"
           disabled={saving}
-          className="flex-1 bg-blue-600 text-white rounded-xl py-3 font-medium hover:bg-blue-700 disabled:opacity-50"
+          className="btn btn-primary flex-1"
         >
           {saving ? "Saving..." : "Save password"}
         </button>

@@ -3,6 +3,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { getToken, subscribeToSession } from "@/lib/api";
+import { loginLink } from "@/lib/session";
 
 const PROTECTED_PAGES = ["/sell", "/dashboard", "/chat", "/profile", "/admin"];
 
@@ -21,12 +22,12 @@ export default function AuthGate({ children }) {
   );
 
   useEffect(() => {
-    if (isProtected && !getToken()) router.replace("/login");
+    if (isProtected && !getToken()) router.replace(loginLink());
   }, [isProtected, signedIn, router]);
 
   if (isProtected && !signedIn) {
     return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center text-slate-500">
+      <div className="min-h-screen flex items-center justify-center text-muted">
         Checking your login...
       </div>
     );
