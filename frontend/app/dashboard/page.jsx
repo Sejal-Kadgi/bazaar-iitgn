@@ -1,553 +1,457 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import {
-  ShoppingBag,
-  ArrowLeft,
-  LayoutDashboard,
-  Package,
-  Tag,
-  Heart,
-  Bell,
-  Clock3,
-  Eye,
-  Pencil,
-  Trash2,
-} from "lucide-react";
-import { apiFetch, errorMessage } from "@/lib/api";
-import { timeAgo } from "@/lib/time";
-import ChatInbox from "@/components/ChatInbox";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Pencil, Trash2 } from "lucide-react";
+import ConfirmDialog from "@/components/ConfirmDialog";
+import ListingImage from "@/components/ListingImage";
 import OfferActions, { OfferStatus } from "@/components/OfferActions";
+import SiteHeader, { CountBadge } from "@/components/SiteHeader";
+import { EmptyState, ItemStatus, PriceTag, SkeletonRows } from "@/components/ui";
+import { apiFetch, errorMessage } from "@/lib/api";
+import { formatPrice } from "@/lib/format";
+import { useSession } from "@/lib/session";
+import { timeAgo } from "@/lib/time";
+import { showError, showToast } from "@/lib/toast";
+import { refreshUnread } from "@/lib/unread";
 
-const isActiveOffer = (offer) => ["pending", "countered", "accepted"].includes(offer.status);
+const TABS = [
+  ["selling", "Selling"],
+  ["offers", "Offers"],
+  ["saved", "Saved"],
+  ["alerts", "Alerts"],
+];
+const SOURCES = ["listings", "received", "made", "saved", "alerts"];
 
-function OfferCard({ offer, userEmail, onChanged }) {
-  const isSeller = offer.seller_email === userEmail;
+const isOpenOffer = (offer) => ["pending", "countered"].includes(offer.status);
+const isActiveOffer = (offer) => isOpenOffer(offer) || offer.status === "accepted";
+
+function ItemRow({ image, title, href, children, footer }) {
+  const photo = (
+    <ListingImage
+      src={image}
+      width={200}
+      loading="lazy"
+      alt=""
+      className="h-20 w-20 shrink-0 rounded-lg bg-line object-cover"
+    />
+  );
   return (
-    <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 flex flex-col gap-3">
-      <div className="flex items-start justify-between gap-4">
-        <div className="min-w-0">
-          <h3 className="font-semibold text-slate-900">
-            {offer.listing_exists ? (
-              <Link href={`/item-details?id=${offer.listing_id}`} className="hover:underline">
-                {offer.listing_title}
+    <li className="p-4">
+      <div className="flex gap-4">
+        {href ? (
+          <Link href={href} tabIndex={-1} aria-hidden="true" className="shrink-0">
+            {photo}
+          </Link>
+        ) : (
+          photo
+        )}
+        <div className="min-w-0 flex-1">
+          <h3 className="break-words font-bold leading-snug">
+            {href ? (
+              <Link href={href} className="hover:underline">
+                {title}
               </Link>
             ) : (
-              offer.listing_title
+              title
             )}
           </h3>
-          <p className="text-sm text-slate-500 mt-1 break-words">
-            {isSeller ? `Buyer: ${offer.buyer_email}` : `Seller: ${offer.seller_email}`}
-          </p>
-          <p className="text-sm text-slate-500 mt-1">
-            Listed at ₹{offer.original_price} · Offer ₹{offer.current_price}
-          </p>
+          {children}
         </div>
-        <OfferStatus status={offer.status} />
       </div>
-      <OfferActions offer={offer} userEmail={userEmail} onChanged={onChanged} />
+      {footer && <div className="mt-3 sm:pl-24">{footer}</div>}
+    </li>
+  );
+}
+
+function OfferList({ title, offers, email, onChanged, empty }) {
+  return (
+    <section className="panel">
+      <h2 className="border-b border-line p-4 text-lg font-bold">{title}</h2>
+      {offers.length === 0 ? (
+        <p className="p-4 text-muted">{empty}</p>
+      ) : (
+        <ul className="divide-y divide-line">
+          {offers.map((offer) => {
+            const isSeller = offer.seller_email === email;
+            return (
+              <ItemRow
+                key={offer.id}
+                image={offer.listing_image}
+                title={offer.listing_title}
+                href={offer.listing_exists ? `/item-details?id=${offer.listing_id}` : ""}
+                footer={<OfferActions offer={offer} userEmail={email} onChanged={onChanged} />}
+              >
+                <p className="mt-0.5">
+                  <strong>{formatPrice(offer.current_price)}</strong>{" "}
+                  <span className="text-muted">
+                    offered, listed at {formatPrice(offer.original_price)}
+                  </span>
+                </p>
+                <p className="mb-1.5 break-words text-sm text-muted">
+                  {isSeller ? `Buyer: ${offer.buyer_email}` : `Seller: ${offer.seller_email}`}
+                </p>
+                <OfferStatus status={offer.status} />
+              </ItemRow>
+            );
+          })}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+function DashboardContent() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const { email } = useSession();
+  const tab = TABS.some(([name]) => name === searchParams.get("tab"))
+    ? searchParams.get("tab")
+    : "selling";
+
+  const [data, setData] = useState(null);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [dialog, setDialog] = useState(null);
+
+  const refresh = useCallback(async () => {
+    const me = encodeURIComponent(email);
+    const paths = [
+      `/listings/my/${me}`, `/offers/seller/${me}`, `/offers/buyer/${me}`,
+      `/watchlist/${me}`, `/notifications/${me}`,
+    ];
+    const parts = await Promise.all(
+      paths.map((path) =>
+        apiFetch(path)
+          .then((res) => (res.ok ? res.json() : null))
+          .catch(() => null)
+      )
+    );
+    setLoadFailed(parts.includes(null));
+    // Keep what was already shown if one part fails
+    setData((before) =>
+      Object.fromEntries(SOURCES.map((name, i) => [name, parts[i] || before?.[name] || []]))
+    );
+    refreshUnread();
+  }, [email]);
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (email) refresh();
+  }, [email, refresh]);
+
+  // Returns a message if it failed, so a dialog can show it.
+  const send = async (method, path, body, done) => {
+    try {
+      const res = await apiFetch(path, {
+        method,
+        ...(body && {
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        }),
+      });
+      if (!res.ok) return errorMessage(await res.json(), "That did not work");
+      if (done) showToast(done);
+      await refresh();
+      return "";
+    } catch {
+      return "Could not reach the server. Please try again.";
+    }
+  };
+
+  const run = async (...request) => {
+    const problem = await send(...request);
+    if (problem) showError(problem);
+  };
+
+  const askDelete = (item) =>
+    setDialog({
+      title: "Delete this listing?",
+      text: `“${item.title}” will be removed and its open offers closed. This cannot be undone.`,
+      confirmLabel: "Delete",
+      onConfirm: () => send("DELETE", `/listings/${item.id}`, null, "Listing deleted"),
+    });
+
+  const askSold = (item) =>
+    setDialog({
+      title: "Mark as sold?",
+      text: "It will leave the home page, and any open offers on it will be closed.",
+      confirmLabel: "Mark as sold",
+      onConfirm: () =>
+        send("PUT", `/listings/${item.id}/status`, { status: "sold" }, "Marked as sold"),
+    });
+
+  // Goes to where the person can act on the alert, and marks it as read
+  const openAlert = (alert) => {
+    if (!alert.read) apiFetch(`/notifications/read/${alert.id}`, { method: "PUT" }).then(refreshUnread);
+    if (/^(offer|deal)_/.test(alert.type || "")) router.push("/dashboard?tab=offers");
+    else if (/^listing_(hidden|removed)/.test(alert.type || "")) router.push("/dashboard?tab=selling");
+    else if (alert.listing_id) router.push(`/item-details?id=${alert.listing_id}`);
+    setData((prev) => ({
+      ...prev,
+      alerts: prev.alerts.map((item) => (item.id === alert.id ? { ...item, read: true } : item)),
+    }));
+  };
+
+  // Items sold to a buyer on this site cannot be put back on sale
+  const soldHere = new Set(
+    (data?.received || []).filter((o) => o.status === "completed").map((o) => o.listing_id)
+  );
+  const activeFirst = (offers) => [
+    ...offers.filter(isActiveOffer),
+    ...offers.filter((offer) => !isActiveOffer(offer)),
+  ];
+  const counts = {
+    offers: [...(data?.received || []), ...(data?.made || [])].filter(
+      (offer) => isOpenOffer(offer) && offer.last_by !== email
+    ).length,
+    alerts: (data?.alerts || []).filter((alert) => !alert.read).length,
+  };
+
+  return (
+    <div className="min-h-screen">
+      <SiteHeader />
+
+      <main className="mx-auto max-w-4xl px-4 pb-12 pt-6">
+        <h1 className="text-2xl font-bold sm:text-3xl">Dashboard</h1>
+
+        <nav
+          aria-label="Dashboard sections"
+          className="mt-4 grid grid-cols-4 border-b border-line sm:flex sm:gap-2"
+        >
+          {TABS.map(([name, label]) => (
+            <Link
+              key={name}
+              href={`/dashboard?tab=${name}`}
+              replace
+              scroll={false}
+              aria-current={tab === name ? "page" : undefined}
+              className={`-mb-px flex min-h-12 items-center justify-center gap-1.5 border-b-[3px] px-1 font-semibold sm:px-4 ${
+                tab === name ? "border-leaf text-leaf" : "border-transparent hover:border-line"
+              }`}
+            >
+              {label}
+              <CountBadge
+                count={counts[name]}
+                label={name === "offers" ? "waiting for your reply" : "new"}
+              />
+            </Link>
+          ))}
+        </nav>
+
+        {loadFailed && (
+          <p role="alert" className="mt-4 rounded-lg bg-chili-soft p-4 text-chili">
+            Some of your dashboard could not be loaded.{" "}
+            <button type="button" onClick={refresh} className="font-bold underline">
+              Try again
+            </button>
+          </p>
+        )}
+
+        <div className="mt-5">
+          {!data ? (
+            <div className="panel">
+              <SkeletonRows />
+            </div>
+          ) : tab === "selling" ? (
+            <section className="panel">
+              {data.listings.length === 0 ? (
+                <EmptyState
+                  title="You are not selling anything"
+                  text="A few photos and a price are enough to start."
+                  action="Sell an item"
+                  href="/sell"
+                />
+              ) : (
+                <ul className="divide-y divide-line">
+                  {data.listings.map((item) => (
+                    <ItemRow
+                      key={item.id}
+                      image={item.images?.[0]}
+                      title={item.title}
+                      href={`/item-details?id=${item.id}`}
+                      footer={
+                        <div className="flex flex-wrap gap-2">
+                          {item.status === "available" && (
+                            <button
+                              type="button"
+                              onClick={() => askSold(item)}
+                              className="btn btn-quiet px-3"
+                            >
+                              Mark as sold
+                            </button>
+                          )}
+                          {item.status === "sold" && !soldHere.has(item.id) && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                run(
+                                  "PUT",
+                                  `/listings/${item.id}/status`,
+                                  { status: "available" },
+                                  "Back on sale"
+                                )
+                              }
+                              className="btn btn-quiet px-3"
+                            >
+                              Sell again
+                            </button>
+                          )}
+                          <Link
+                            href={`/sell?edit=${item.id}`}
+                            title="Edit listing"
+                            className="btn btn-quiet px-3"
+                          >
+                            <Pencil className="h-4 w-4" aria-hidden="true" />
+                            Edit
+                          </Link>
+                          <button
+                            type="button"
+                            onClick={() => askDelete(item)}
+                            className="btn btn-danger px-3"
+                          >
+                            <Trash2 className="h-4 w-4" aria-hidden="true" />
+                            Delete
+                          </button>
+                        </div>
+                      }
+                    >
+                      <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                        <PriceTag price={item.price} off={item.status === "sold"} />
+                        <ItemStatus status={item.status} />
+                        <span className="text-sm text-muted">{timeAgo(item.created_at)}</span>
+                      </div>
+                      {item.is_hidden && (
+                        <p className="mt-1.5 text-chili">
+                          Hidden from other people by an admin. Your alerts show the reason.
+                        </p>
+                      )}
+                    </ItemRow>
+                  ))}
+                </ul>
+              )}
+            </section>
+          ) : tab === "offers" ? (
+            <div className="space-y-6">
+              <OfferList
+                title="Offers on my items"
+                offers={activeFirst(data.received)}
+                email={email}
+                onChanged={refresh}
+                empty="When someone makes an offer, you can accept, reject or suggest a price here."
+              />
+              <OfferList
+                title="Offers I made"
+                offers={activeFirst(data.made)}
+                email={email}
+                onChanged={refresh}
+                empty="You have not made any offers yet."
+              />
+            </div>
+          ) : tab === "saved" ? (
+            <section className="panel">
+              {data.saved.length === 0 ? (
+                <EmptyState
+                  title="Nothing saved"
+                  text="Tap the heart on an item to keep it here."
+                  action="Look around"
+                  href="/home"
+                />
+              ) : (
+                <ul className="divide-y divide-line">
+                  {data.saved.map((item) => (
+                    <ItemRow
+                      key={item.id}
+                      image={item.images?.[0]}
+                      title={item.title}
+                      href={`/item-details?id=${item.id}`}
+                    >
+                      <div className="mt-1 flex flex-wrap items-center gap-3">
+                        <PriceTag price={item.price} off={item.status !== "available"} />
+                        <ItemStatus status={item.status} />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            run(
+                              "DELETE",
+                              `/watchlist/remove?listing_id=${encodeURIComponent(item.id)}`,
+                              null,
+                              "Removed from saved"
+                            )
+                          }
+                          className="link min-h-11"
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    </ItemRow>
+                  ))}
+                </ul>
+              )}
+            </section>
+          ) : (
+            <section className="panel overflow-hidden">
+              {data.alerts.length === 0 ? (
+                <EmptyState
+                  title="No alerts yet"
+                  text="News about your offers, deals and items will show here."
+                />
+              ) : (
+                <>
+                  {counts.alerts > 0 && (
+                    <div className="border-b border-line px-4 py-2 text-right">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          run("PUT", `/notifications/read-all/${encodeURIComponent(email)}`)
+                        }
+                        className="link min-h-11"
+                      >
+                        Mark all as read
+                      </button>
+                    </div>
+                  )}
+                  <ul className="divide-y divide-line">
+                    {data.alerts.map((alert) => (
+                      <li key={alert.id}>
+                        <button
+                          type="button"
+                          onClick={() => openAlert(alert)}
+                          className={`flex w-full items-start gap-3 p-4 text-left hover:bg-leaf-soft ${
+                            alert.read ? "" : "bg-marigold-soft"
+                          }`}
+                        >
+                          <span
+                            className={`mt-2 h-2.5 w-2.5 shrink-0 rounded-full ${
+                              alert.read ? "bg-line" : "bg-chili"
+                            }`}
+                            aria-hidden="true"
+                          />
+                          <span className="min-w-0">
+                            {!alert.read && <span className="sr-only">New: </span>}
+                            <span className="block break-words">{alert.message}</span>
+                            <span className="text-sm text-muted">{timeAgo(alert.created_at)}</span>
+                          </span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
+            </section>
+          )}
+        </div>
+      </main>
+
+      {dialog && <ConfirmDialog {...dialog} onClose={() => setDialog(null)} />}
     </div>
   );
 }
 
 export default function DashboardPage() {
-  const router = useRouter();
-
-  const [userEmail, setUserEmail] = useState("");
-
-  const [myListings, setMyListings] = useState([]);
-  const [sellerOffers, setSellerOffers] = useState([]); // offers on my listings
-  const [buyerOffers, setBuyerOffers] = useState([]);   // offers I made
-  const [watchlistItems, setWatchlistItems] = useState([]);
-  const [notifications, setNotifications] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [loadFailed, setLoadFailed] = useState(false);
-
-  const [stats, setStats] = useState({
-    listings: 0,
-    sellerOffers: 0,
-    buyerOffers: 0,
-    watchlist: 0,
-    alerts: 0,
-  });
-
-  const fetchDashboardData = async (email) => {
-    try {
-      const [listingsRes, sellerOffersRes, buyerOffersRes, watchlistRes, notificationsRes] =
-        await Promise.all([
-          apiFetch(`/listings/my/${encodeURIComponent(email)}`),
-          apiFetch(`/offers/seller/${encodeURIComponent(email)}`),
-          apiFetch(`/offers/buyer/${encodeURIComponent(email)}`),
-          apiFetch(`/watchlist/${encodeURIComponent(email)}`),
-          apiFetch(`/notifications/${encodeURIComponent(email)}`),
-        ]);
-
-      const responses = [listingsRes, sellerOffersRes, buyerOffersRes, watchlistRes, notificationsRes];
-      setLoadFailed(responses.some((res) => !res.ok));
-      const [listingsData, sellerOffersData, buyerOffersData, watchlistData, notificationsData] =
-        await Promise.all(responses.map((res) => (res.ok ? res.json() : [])));
-
-      setMyListings(
-        listingsData.map((item) => ({
-          id: item.id || item._id,
-          title: item.title,
-          price: `₹${item.price}`,
-          status: item.status
-            ? item.status.charAt(0).toUpperCase() + item.status.slice(1)
-            : "Available",
-          postedAt: item.created_at,
-          hidden: Boolean(item.is_hidden),
-        }))
-      );
-
-      setSellerOffers(sellerOffersData);
-      setBuyerOffers(buyerOffersData);
-
-      setWatchlistItems(
-        watchlistData.map((item) => ({
-          id: item.id || item._id,
-          title: item.title || "Watchlisted Item",
-          price: item.price ? `₹${item.price}` : "Price unavailable",
-        }))
-      );
-
-      setNotifications(notificationsData);
-
-      setStats({
-        listings: listingsData.filter((item) => item.status !== "sold").length,
-        sellerOffers: sellerOffersData.filter(isActiveOffer).length,
-        buyerOffers: buyerOffersData.filter(isActiveOffer).length,
-        watchlist: watchlistData.length,
-        alerts: notificationsData.filter((note) => !note.read).length,
-      });
-    } catch (error) {
-      console.error("Error fetching dashboard data:", error);
-      setLoadFailed(true);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleViewListing = (listingId) => {
-    router.push(`/item-details?id=${listingId}`);
-  };
-
-  const handleEditListing = (listingId) => {
-    router.push(`/sell?edit=${listingId}`);
-  };
-
-  useEffect(() => {
-    const savedEmail = localStorage.getItem("userEmail");
-    if (savedEmail) {
-      setUserEmail(savedEmail);
-      fetchDashboardData(savedEmail);
-    }
-  }, []);
-
-  const handleDeleteListing = async (listingId) => {
-    const confirmed = window.confirm(
-      "Are you sure you want to delete this listing?"
-    );
-
-    if (!confirmed) return;
-
-    try {
-      const res = await apiFetch(`/listings/${listingId}`, {
-        method: "DELETE",
-      });
-
-      const data = await res.json();
-
-      if (res.ok) {
-        setMyListings((prev) => prev.filter((item) => item.id !== listingId));
-        fetchDashboardData(userEmail);
-        alert("Listing deleted successfully");
-      } else {
-        alert(data.detail || "Failed to delete listing");
-      }
-    } catch (error) {
-      console.error("Error deleting listing:", error);
-      alert("Error deleting listing");
-    }
-  };
-
-  const handleSetStatus = async (listingId, status) => {
-    if (
-      status === "sold" &&
-      !window.confirm("Mark this item as sold? Any open offers on it will be closed.")
-    ) {
-      return;
-    }
-
-    try {
-      const res = await apiFetch(`/listings/${listingId}/status`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ status }),
-      });
-      if (!res.ok) alert(errorMessage(await res.json(), "Failed to update the item"));
-      fetchDashboardData(userEmail);
-    } catch (error) {
-      console.error("Error updating item status:", error);
-      alert("Error updating the item");
-    }
-  };
-
-  const handleReadAlerts = async () => {
-    const res = await apiFetch(`/notifications/read-all/${encodeURIComponent(userEmail)}`, {
-      method: "PUT",
-    });
-    if (res.ok) {
-      setNotifications((prev) => prev.map((note) => ({ ...note, read: true })));
-      setStats((prev) => ({ ...prev, alerts: 0 }));
-    }
-  };
-
-  const handleRemoveWatchlist = async (listingId) => {
-    try {
-      const res = await apiFetch(
-        `/watchlist/remove?listing_id=${encodeURIComponent(listingId)}`,
-        {
-          method: "DELETE",
-        }
-      );
-
-      const data = await res.json();
-
-      if (res.ok) {
-        fetchDashboardData(userEmail);
-      } else {
-        alert(data.detail || "Failed to remove from watchlist");
-      }
-    } catch (error) {
-      console.error("Error removing watchlist item:", error);
-      alert("Error removing from watchlist");
-    }
-  };
-
-  // Items sold to a buyer on this site cannot be put back on sale
-  const soldHere = new Set(
-    sellerOffers.filter((offer) => offer.status === "completed").map((offer) => offer.listing_id)
-  );
-
   return (
-    <div className="min-h-screen bg-slate-50">
-      <header className="bg-white border-b border-slate-200 sticky top-0 z-50">
-        <div className="max-w-7xl mx-auto px-4 py-4 flex items-center justify-between">
-          <Link
-            href="/home"
-            className="flex items-center gap-3 text-2xl font-bold text-slate-900"
-          >
-            <ShoppingBag className="w-8 h-8 text-blue-600" />
-            <span>Bazaar@IITGN</span>
-          </Link>
-
-          <Link
-            href="/home"
-            className="flex items-center gap-2 text-slate-600 hover:text-blue-600 font-medium"
-          >
-            <ArrowLeft className="w-5 h-5" />
-            Back to Home
-          </Link>
-        </div>
-      </header>
-
-      <main className="max-w-7xl mx-auto px-4 py-8">
-        <div className="bg-white rounded-3xl border border-slate-200 shadow-sm p-8 mb-8">
-          <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-5">
-            <div>
-              <div className="flex items-center gap-3 mb-3">
-                <LayoutDashboard className="w-8 h-8 text-blue-600" />
-                <h1 className="text-3xl font-bold text-slate-900">My Dashboard</h1>
-              </div>
-              <p className="text-slate-500">
-                Active hub for your marketplace activity
-              </p>
-              <p className="text-sm text-slate-400 mt-2">
-                {userEmail || "user@iitgn.ac.in"}
-              </p>
-            </div>
-
-            <Link
-              href="/sell"
-              className="inline-flex items-center justify-center bg-blue-600 hover:bg-blue-700 text-white px-5 py-3 rounded-2xl font-semibold transition"
-            >
-              + Add New Listing
-            </Link>
-          </div>
-        </div>
-
-        {loadFailed && (
-          <p role="alert" className="bg-red-50 border border-red-200 text-red-700 rounded-2xl p-4 mb-8">
-            Some of your dashboard could not be loaded. Please refresh the page.
-          </p>
-        )}
-
-        <section className="grid sm:grid-cols-2 lg:grid-cols-5 gap-5 mb-8">
-          <div className="bg-white rounded-3xl border border-slate-200 shadow-sm p-5">
-            <div className="flex items-center gap-3 mb-3">
-              <Package className="w-6 h-6 text-blue-600" />
-              <h3 className="font-semibold text-slate-800">Items Selling</h3>
-            </div>
-            <p className="text-3xl font-bold text-slate-900">{stats.listings}</p>
-          </div>
-
-          <div className="bg-white rounded-3xl border border-slate-200 shadow-sm p-5">
-            <div className="flex items-center gap-3 mb-3">
-              <Tag className="w-6 h-6 text-amber-600" />
-              <h3 className="font-semibold text-slate-800">Open Offers Received</h3>
-            </div>
-            <p className="text-3xl font-bold text-slate-900">{stats.sellerOffers}</p>
-          </div>
-
-          <div className="bg-white rounded-3xl border border-slate-200 shadow-sm p-5">
-            <div className="flex items-center gap-3 mb-3">
-              <Tag className="w-6 h-6 text-indigo-600" />
-              <h3 className="font-semibold text-slate-800">My Open Offers</h3>
-            </div>
-            <p className="text-3xl font-bold text-slate-900">{stats.buyerOffers}</p>
-          </div>
-
-          <div className="bg-white rounded-3xl border border-slate-200 shadow-sm p-5">
-            <div className="flex items-center gap-3 mb-3">
-              <Heart className="w-6 h-6 text-pink-600" />
-              <h3 className="font-semibold text-slate-800">Watchlist</h3>
-            </div>
-            <p className="text-3xl font-bold text-slate-900">{stats.watchlist}</p>
-          </div>
-
-          <div className="bg-white rounded-3xl border border-slate-200 shadow-sm p-5">
-            <div className="flex items-center gap-3 mb-3">
-              <Bell className="w-6 h-6 text-emerald-600" />
-              <h3 className="font-semibold text-slate-800">New Alerts</h3>
-            </div>
-            <p className="text-3xl font-bold text-slate-900">{stats.alerts}</p>
-          </div>
-        </section>
-
-        <div className="grid lg:grid-cols-3 gap-6">
-          <div className="lg:col-span-2 space-y-6">
-            <section className="bg-white rounded-3xl border border-slate-200 shadow-sm p-6">
-              <h2 className="text-2xl font-bold text-slate-900 mb-5">Items I’m Selling</h2>
-
-              <div className="space-y-4">
-                {myListings.length > 0 ? (
-                  myListings.map((item) => (
-                    <div
-                      key={item.id}
-                      className="bg-slate-50 border border-slate-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4"
-                    >
-                      <div>
-                        <h3 className="font-semibold text-slate-900">{item.title}</h3>
-                        <p className="text-sm text-slate-500 mt-1">
-                          {item.price} · posted {timeAgo(item.postedAt)}
-                        </p>
-                        {item.hidden && (
-                          <p className="text-sm text-red-600 mt-1">
-                            Hidden from other people by moderation. See your alerts for the reason.
-                          </p>
-                        )}
-                      </div>
-
-                      <div className="flex items-center gap-3 flex-wrap">
-                        <span
-                          className={`px-3 py-1 rounded-full text-xs font-medium ${
-                            item.status === "Available"
-                              ? "bg-emerald-100 text-emerald-700"
-                              : item.status === "Reserved"
-                              ? "bg-amber-100 text-amber-700"
-                              : item.status === "Sold"
-                              ? "bg-red-100 text-red-700"
-                              : "bg-slate-200 text-slate-700"
-                          }`}
-                        >
-                          {item.status}
-                        </span>
-
-                        {item.status === "Available" && (
-                          <button
-                            onClick={() => handleSetStatus(item.id, "sold")}
-                            className="px-3 py-2 rounded-xl bg-white border border-slate-200 hover:bg-slate-100 text-sm text-slate-700"
-                          >
-                            Mark as sold
-                          </button>
-                        )}
-
-                        {item.status === "Sold" && !soldHere.has(item.id) && (
-                          <button
-                            onClick={() => handleSetStatus(item.id, "available")}
-                            className="px-3 py-2 rounded-xl bg-white border border-slate-200 hover:bg-slate-100 text-sm text-slate-700"
-                          >
-                            Sell again
-                          </button>
-                        )}
-
-                        <button
-                          onClick={() => handleViewListing(item.id)}
-                          className="p-2 rounded-xl bg-white border border-slate-200 hover:bg-slate-100"
-                          title="View listing"
-                        >
-                          <Eye className="w-4 h-4 text-slate-700" />
-                        </button>
-
-                        <button
-                          onClick={() => handleEditListing(item.id)}
-                          className="p-2 rounded-xl bg-white border border-slate-200 hover:bg-slate-100"
-                          title="Edit listing"
-                        >
-                          <Pencil className="w-4 h-4 text-slate-700" />
-                        </button>
-
-                        <button
-                          onClick={() => handleDeleteListing(item.id)}
-                          className="p-2 rounded-xl bg-white border border-slate-200 hover:bg-red-50"
-                          title="Delete listing"
-                        >
-                          <Trash2 className="w-4 h-4 text-red-500" />
-                        </button>
-                      </div>
-                    </div>
-                  ))
-                ) : (
-                  <p className="text-slate-500">{loading ? "Loading..." : "No listings yet."}</p>
-                )}
-              </div>
-            </section>
-
-            <section className="bg-white rounded-3xl border border-slate-200 shadow-sm p-6">
-              <h2 className="text-2xl font-bold text-slate-900 mb-2">Messages</h2>
-              {userEmail && <ChatInbox userEmail={userEmail} />}
-            </section>
-
-            <section className="bg-white rounded-3xl border border-slate-200 shadow-sm p-6">
-              <h2 className="text-2xl font-bold text-slate-900 mb-5">Offers on My Listings</h2>
-
-              <div className="space-y-4">
-                {sellerOffers.length > 0 ? (
-                  sellerOffers.map((offer) => (
-                    <OfferCard
-                      key={offer.id}
-                      offer={offer}
-                      userEmail={userEmail}
-                      onChanged={() => fetchDashboardData(userEmail)}
-                    />
-                  ))
-                ) : (
-                  <p className="text-slate-500">{loading ? "Loading..." : "No offers on your listings yet."}</p>
-                )}
-              </div>
-            </section>
-
-            <section className="bg-white rounded-3xl border border-slate-200 shadow-sm p-6">
-              <h2 className="text-2xl font-bold text-slate-900 mb-5">My Offers Made</h2>
-
-              <div className="space-y-4">
-                {buyerOffers.length > 0 ? (
-                  buyerOffers.map((offer) => (
-                    <OfferCard
-                      key={offer.id}
-                      offer={offer}
-                      userEmail={userEmail}
-                      onChanged={() => fetchDashboardData(userEmail)}
-                    />
-                  ))
-                ) : (
-                  <p className="text-slate-500">{loading ? "Loading..." : "You have not made any offers yet."}</p>
-                )}
-              </div>
-            </section>
-          </div>
-
-          <div className="space-y-6">
-            <section className="bg-white rounded-3xl border border-slate-200 shadow-sm p-6">
-              <h2 className="text-2xl font-bold text-slate-900 mb-5">Watchlist</h2>
-
-              <div className="space-y-4">
-                {watchlistItems.length > 0 ? (
-                  watchlistItems.map((item) => (
-                    <div
-                      key={item.id}
-                      className="bg-slate-50 border border-slate-200 rounded-2xl p-4"
-                    >
-                      <h3 className="font-semibold text-slate-900">{item.title}</h3>
-                      <p className="text-sm text-slate-500 mt-1 mb-3">{item.price}</p>
-
-                      <div className="flex gap-2">
-                        <button
-                          onClick={() => handleViewListing(item.id)}
-                          className="px-3 py-2 rounded-xl bg-white border border-slate-200 hover:bg-slate-100 text-sm"
-                        >
-                          View
-                        </button>
-
-                        <button
-                          onClick={() => handleRemoveWatchlist(item.id)}
-                          className="px-3 py-2 rounded-xl bg-red-50 border border-red-200 hover:bg-red-100 text-red-600 text-sm"
-                        >
-                          Remove
-                        </button>
-                      </div>
-                    </div>
-                  ))
-                ) : (
-                  <p className="text-slate-500">{loading ? "Loading..." : "No watchlist items yet."}</p>
-                )}
-              </div>
-            </section>
-
-            <section className="bg-white rounded-3xl border border-slate-200 shadow-sm p-6">
-              <div className="flex items-center justify-between gap-3 mb-5">
-                <h2 className="text-2xl font-bold text-slate-900">Alerts</h2>
-                {stats.alerts > 0 && (
-                  <button
-                    onClick={handleReadAlerts}
-                    className="text-sm font-medium text-blue-600 hover:underline"
-                  >
-                    Mark all as read
-                  </button>
-                )}
-              </div>
-
-              <div className="space-y-4">
-                {notifications.length > 0 ? (
-                  notifications.map((note) => (
-                    <div
-                      key={note.id}
-                      className="bg-slate-50 border border-slate-200 rounded-2xl p-4 flex items-start gap-3"
-                    >
-                      <Clock3 className="w-5 h-5 text-blue-600 mt-0.5" />
-                      <div>
-                        <p className="text-sm text-slate-700">
-                          {note.listing_id ? (
-                            <Link
-                              href={`/item-details?id=${note.listing_id}`}
-                              className="hover:underline"
-                            >
-                              {note.message}
-                            </Link>
-                          ) : (
-                            note.message || "New activity"
-                          )}
-                        </p>
-                        <p className="text-xs text-slate-500 mt-1">{timeAgo(note.created_at)}</p>
-                        {!note.read && (
-                          <p className="text-xs text-emerald-600 mt-1 font-medium">
-                            New
-                          </p>
-                        )}
-                      </div>
-                    </div>
-                  ))
-                ) : (
-                  <p className="text-slate-500">{loading ? "Loading..." : "No notifications yet."}</p>
-                )}
-              </div>
-            </section>
-          </div>
-        </div>
-      </main>
-    </div>
+    <Suspense fallback={<div className="min-h-screen" />}>
+      <DashboardContent />
+    </Suspense>
   );
 }
