@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { Send } from "lucide-react";
 import { WS_BASE } from "@/lib/config";
@@ -127,6 +128,13 @@ export default function ChatRoom({ conversationId, userEmail }) {
       </div>
 
       {error && <p role="alert" className="text-sm text-red-600 mb-3">{error}</p>}
+
+      <p className="text-xs text-slate-500 mb-3">
+        Never share an OTP or UPI PIN, and do not pay in advance.{" "}
+        <Link href="/safety" className="text-blue-600 hover:underline">
+          Safety tips
+        </Link>
+      </p>
 
       <form onSubmit={handleSend} className="border-t border-slate-200 pt-4 flex gap-3">
         <input
