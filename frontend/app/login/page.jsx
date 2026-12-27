@@ -2,27 +2,30 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { signInWithPopup, signOut } from "firebase/auth";
-import { auth, googleProvider } from "@/lib/firebase";
-import {
-  ShoppingBag,
-  Mail,
-  Lock,
-  ArrowRight,
-  ShieldCheck,
-  Recycle,
-  MapPin,
-} from "lucide-react";
+import { Eye, EyeOff } from "lucide-react";
+import { Brand } from "@/components/SiteHeader";
+import { PriceTag } from "@/components/ui";
 import { apiFetch, errorMessage, saveSession } from "@/lib/api";
+import { auth, googleProvider } from "@/lib/firebase";
+import { safeNext } from "@/lib/session";
+
+const UNREACHABLE = "Could not reach the server. Please try again in a minute.";
+const CLOSED_POPUP = ["auth/popup-closed-by-user", "auth/cancelled-popup-request"];
+
+// Back to the page the person came from
+const goOn = () => {
+  window.location.href = safeNext(new URLSearchParams(window.location.search).get("next"));
+};
 
 export default function LoginPage() {
-  const router = useRouter();
-
   const [formData, setFormData] = useState({
     email: "",
     password: "",
   });
+  const [showPassword, setShowPassword] = useState(false);
+  const [busy, setBusy] = useState(""); // "google" or "password"
+  const [error, setError] = useState("");
 
   const handleChange = (e) => {
     setFormData((prev) => ({
@@ -31,212 +34,182 @@ export default function LoginPage() {
     }));
   };
 
-  // Email/Password Login
   const handleLogin = async (e) => {
     e.preventDefault();
-
+    setBusy("password");
+    setError("");
     try {
       const res = await apiFetch(`/auth/login`, {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           email: formData.email.trim().toLowerCase(),
           password: formData.password,
         }),
       });
-
       const data = await res.json();
-
       if (!res.ok) {
-        alert(errorMessage(data, "Login failed"));
+        setError(errorMessage(data, "Login failed"));
+        setBusy("");
         return;
       }
-
-      // Store user info
       saveSession(data);
-
-      // Redirect to home
-      window.location.href = "/home";
+      goOn();
     } catch (err) {
       console.error("Login error:", err);
-      alert("Login failed");
+      setError(UNREACHABLE);
+      setBusy("");
     }
   };
 
-  // Google Login with IITGN checked by the backend
+  // The backend checks Google's proof and the IITGN address before logging anyone in
   const handleGoogleLogin = async () => {
+    setBusy("google");
+    setError("");
+    let idToken;
     try {
       const result = await signInWithPopup(auth, googleProvider);
-      // The backend checks this proof with Google before logging anyone in
-      const idToken = await result.user.getIdToken();
+      idToken = await result.user.getIdToken();
+    } catch (err) {
+      console.error("Google sign in error:", err);
+      if (!CLOSED_POPUP.includes(err.code)) {
+        setError(
+          err.code === "auth/popup-blocked"
+            ? "Your browser blocked the Google window. Allow pop-ups for this site and try again."
+            : "Google sign in did not work. Please try again."
+        );
+      }
+      setBusy("");
+      return;
+    }
 
-      // Sync user to backend and get correct role
-      try {
-        const res = await apiFetch(`/auth/firebase-login`, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            id_token: idToken,
-          }),
-        });
-
-        const data = await res.json();
-
-        if (!res.ok) {
-          await signOut(auth);
-          alert(errorMessage(data, "Google login failed"));
-          return;
-        }
-
-        // Store user info locally
-        saveSession(data);
-      } catch (backendErr) {
-        console.error("Backend sync failed:", backendErr);
-        alert("Backend sync failed");
+    try {
+      const res = await apiFetch(`/auth/firebase-login`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id_token: idToken }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        await signOut(auth);
+        setError(errorMessage(data, "Google login failed"));
+        setBusy("");
         return;
       }
-
-      // Redirect to home
-      router.push("/home");
-    } catch (error) {
-      console.error("Google Sign In error:", error);
-      alert(error.message || "Google Sign In failed");
+      saveSession(data);
+      goOn();
+    } catch (err) {
+      console.error("Login error:", err);
+      setError(UNREACHABLE);
+      setBusy("");
     }
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 flex">
-      {/* Left Section */}
-      <div className="hidden lg:flex w-1/2 bg-gradient-to-br from-blue-600 via-blue-500 to-emerald-500 text-white p-12 flex-col justify-between">
-        <div>
-          <Link href="/" className="flex items-center gap-3 text-2xl font-bold">
-            <ShoppingBag className="w-8 h-8" />
-            <span>Bazaar@IITGN</span>
+    <div className="flex min-h-screen flex-col bg-white">
+      <div className="toran" aria-hidden="true" />
+      <main className="mx-auto grid w-full max-w-5xl flex-1 items-center gap-12 px-4 py-8 lg:grid-cols-2">
+        <section>
+          <Link href="/home" className="inline-block rounded-lg">
+            <Brand />
           </Link>
+          <h1 className="mt-6 max-w-md text-3xl font-extrabold leading-[1.1] sm:text-5xl">
+            Buy and sell across hostels
+          </h1>
+          <p className="mt-3 max-w-md text-lg text-muted">
+            Only for people with an IITGN email. Agree on a price, meet on campus and take it home.
+          </p>
+          <ul className="mt-8 hidden space-y-3 lg:block" aria-label="Examples of items">
+            {[["Cycle", 3200], ["MA 101 notes", 150], ["Study lamp", 400]].map(([name, price]) => (
+              <li key={name} className="flex items-center gap-4 text-xl">
+                <PriceTag price={price} className="w-32" />
+                {name}
+              </li>
+            ))}
+          </ul>
+        </section>
 
-          <div className="mt-20">
-            <h1 className="text-5xl font-bold leading-tight">
-              Welcome back to your campus marketplace
-            </h1>
-            <p className="mt-6 text-lg text-blue-100 max-w-lg">
-              Buy, sell, and exchange essentials within the IITGN community —
-              from books and cycles to electronics and hostel items.
-            </p>
+        <section className="w-full max-w-md justify-self-center lg:justify-self-end">
+          <h2 className="text-2xl font-bold">Log in</h2>
+          <button
+            type="button"
+            onClick={handleGoogleLogin}
+            disabled={Boolean(busy)}
+            className="btn btn-primary mt-4 min-h-13 w-full text-lg"
+          >
+            <span
+              aria-hidden="true"
+              className="flex h-7 w-7 items-center justify-center rounded-full bg-white font-extrabold text-[#1a73e8]"
+            >
+              G
+            </span>
+            {busy === "google" ? "Logging in..." : "Continue with Google"}
+          </button>
+          <p className="hint">New here? Use your IITGN Google account. No sign-up form needed.</p>
 
-            <div className="mt-10 space-y-4">
-              <div className="flex items-center gap-3">
-                <ShieldCheck className="w-5 h-5" />
-                <span>Verified IITGN student community</span>
+          <form onSubmit={handleLogin} className="mt-6 space-y-4 border-t border-line pt-6">
+            <p className="font-semibold">Or use your password</p>
+            <label className="block">
+              <span className="field-label">IITGN email</span>
+              <input
+                type="email"
+                name="email"
+                autoComplete="email"
+                value={formData.email}
+                onChange={handleChange}
+                required
+                className="field"
+              />
+            </label>
+            <div>
+              <label htmlFor="password" className="field-label">
+                Password
+              </label>
+              <div className="relative">
+                <input
+                  id="password"
+                  type={showPassword ? "text" : "password"}
+                  name="password"
+                  autoComplete="current-password"
+                  value={formData.password}
+                  onChange={handleChange}
+                  required
+                  className="field pr-13"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword(!showPassword)}
+                  aria-label={showPassword ? "Hide password" : "Show password"}
+                  className="absolute right-0.5 top-0.5 flex h-11 w-11 items-center justify-center rounded-lg text-muted hover:text-ink"
+                >
+                  {showPassword ? <EyeOff className="h-5 w-5" /> : <Eye className="h-5 w-5" />}
+                </button>
               </div>
-              <div className="flex items-center gap-3">
-                <Recycle className="w-5 h-5" />
-                <span>Promoting sustainable campus reuse</span>
-              </div>
-              <div className="flex items-center gap-3">
-                <MapPin className="w-5 h-5" />
-                <span>Easy hostel-based pickup and exchange</span>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <p className="text-sm text-blue-100">
-          Built for IITGN students • Smart, trusted, community exchange
-        </p>
-      </div>
-
-      {/* Right Section */}
-      <div className="w-full lg:w-1/2 flex items-center justify-center px-6 py-10">
-        <div className="w-full max-w-md">
-          {/* Mobile Logo */}
-          <div className="lg:hidden mb-8">
-            <Link href="/" className="flex items-center gap-3 text-2xl font-bold text-slate-900">
-              <ShoppingBag className="w-8 h-8 text-blue-600" />
-              <span>Bazaar@IITGN</span>
-            </Link>
-          </div>
-
-          <div className="bg-white rounded-3xl shadow-xl p-8 border border-slate-200">
-            <div className="mb-8">
-              <h2 className="text-3xl font-bold text-slate-900">Log in</h2>
-              <p className="text-slate-500 mt-2">
-                Access your IITGN community exchange account
+              <p className="hint">
+                No password, or forgot it? Continue with Google, then set one in your profile.
               </p>
             </div>
-
-            {/* GOOGLE BUTTON - black text + simple G logo */}
             <button
-              onClick={handleGoogleLogin}
-              className="w-full flex items-center justify-center gap-3 border border-slate-300 rounded-2xl py-3 font-medium text-black hover:bg-slate-50 transition"
+              type="submit"
+              disabled={Boolean(busy)}
+              className="btn btn-quiet min-h-12 w-full"
             >
-              <span className="text-xl font-bold">
-                <span className="text-blue-500">G</span>
-              </span>
-              Continue with Google
+              {busy === "password" ? "Logging in..." : "Log in with password"}
             </button>
+          </form>
 
-            <div className="flex items-center my-6">
-              <div className="flex-1 h-px bg-slate-200"></div>
-              <span className="px-3 text-sm text-slate-400">OR</span>
-              <div className="flex-1 h-px bg-slate-200"></div>
-            </div>
-
-            <form onSubmit={handleLogin} className="space-y-5">
-              <div>
-                <label className="block text-sm font-medium text-slate-700 mb-2">
-                  IITGN Email
-                </label>
-                <div className="relative">
-                  <Mail className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-400" />
-                  <input
-                    type="email"
-                    name="email"
-                    value={formData.email}
-                    onChange={handleChange}
-                    required
-                    className="w-full pl-12 pr-4 py-3 rounded-2xl border border-slate-300 text-black placeholder:text-slate-400"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-sm font-medium text-slate-700 mb-2">
-                  Password
-                </label>
-                <div className="relative">
-                  <Lock className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-400" />
-                  <input
-                    type="password"
-                    name="password"
-                    value={formData.password}
-                    onChange={handleChange}
-                    required
-                    className="w-full pl-12 pr-4 py-3 rounded-2xl border border-slate-300 text-black placeholder:text-slate-400"
-                  />
-                </div>
-              </div>
-
-              {/* LOGIN BUTTON - original white text */}
-              <button
-                type="submit"
-                className="w-full bg-blue-600 text-white rounded-2xl py-3 font-semibold flex items-center justify-center gap-2"
-              >
-                Log In
-                <ArrowRight className="w-4 h-4" />
-              </button>
-            </form>
-
-            <p className="text-center text-sm text-slate-500 mt-6">
-              New here, or no password yet? Continue with Google first. You can
-              then set a password from your profile.
+          {error && (
+            <p role="alert" className="mt-4 rounded-lg bg-chili-soft p-3 font-semibold text-chili">
+              {error}
             </p>
-          </div>
-        </div>
-      </div>
+          )}
+          <p className="mt-6">
+            <Link href="/home" className="link">
+              Look around without logging in
+            </Link>
+          </p>
+        </section>
+      </main>
     </div>
   );
 }
