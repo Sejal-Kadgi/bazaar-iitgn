@@ -1,6 +1,9 @@
 "use client";
 
 import MakeOfferModal from "../../components/MakeOfferModal";
+import ListingImage from "@/components/ListingImage";
+import ShareLinks from "@/components/ShareLinks";
+import ReportModal from "@/components/ReportModal";
 import OfferActions, { OfferStatus } from "@/components/OfferActions";
 import { useEffect, useState } from "react";
 import Link from "next/link";
@@ -34,6 +37,7 @@ export default function ItemDetailsPage() {
 
   const [userEmail, setUserEmail] = useState("");
   const [showOfferModal, setShowOfferModal] = useState(false);
+  const [reportTarget, setReportTarget] = useState(null);
 
   const [myOffer, setMyOffer] = useState(null);
 
@@ -52,6 +56,84 @@ export default function ItemDetailsPage() {
   const [sellerRating, setSellerRating] = useState(0);
   const [sellerReviewsCount, setSellerReviewsCount] = useState(0);
 
+  // Loads the listing first so it can be shown at once. Everything else is
+  // requested at the same time instead of one after another.
+  const fetchListingDetails = async (id, email) => {
+    const personalDetails = email
+      ? [fetchSavedState(id, email), fetchMyOffer(id, email)]
+      : [];
+
+    try {
+      const listingRes = await apiFetch(`/listings/${id}`);
+      if (!listingRes.ok) throw new Error("Failed to fetch listing");
+
+      const listingData = await listingRes.json();
+      setListing(listingData);
+
+      if (listingData.images && listingData.images.length > 0) {
+        setSelectedImage(listingData.images[0]);
+      }
+      setLoading(false);
+
+      // Seller details are only shown to people who are logged in
+      const owner = email ? listingData.owner_email : "";
+      await Promise.all([
+        ...personalDetails,
+        ...(owner ? [fetchSeller(owner), fetchSellerReviews(owner)] : []),
+      ]);
+    } catch (error) {
+      console.error("Error fetching item details:", error);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // Returns the data, or null if this part could not be loaded.
+  const fetchPart = async (path) => {
+    try {
+      const res = await apiFetch(path);
+      return res.ok ? await res.json() : null;
+    } catch (error) {
+      console.error(`Error fetching ${path}:`, error);
+      return null;
+    }
+  };
+
+  const fetchSeller = async (owner) => {
+    const data = await fetchPart(`/user/profile/${encodeURIComponent(owner)}`);
+    if (data) setSeller(data);
+  };
+
+  const fetchSellerReviews = async (owner) => {
+    const data = await fetchPart(`/reviews/user/${encodeURIComponent(owner)}`);
+    const list = data?.reviews || [];
+    const total = list.reduce((sum, review) => sum + (review.rating || 0), 0);
+
+    setSellerReviews(list.slice(0, 3));
+    setSellerReviewsCount(data?.count || 0);
+    setSellerRating(list.length > 0 ? Number((total / list.length).toFixed(1)) : 0);
+  };
+
+  const fetchSavedState = async (id, email) => {
+    const data = await fetchPart(`/watchlist/${encodeURIComponent(email)}`);
+    if (data) setIsSaved(data.some((item) => (item.id || item._id) === id));
+  };
+
+  const fetchMyOffer = async (id, email) => {
+    const data = await fetchPart(`/offers/buyer/${encodeURIComponent(email)}`);
+    if (!data) return;
+
+    const offer = data.find((item) => item.listing_id === id) || null;
+    setMyOffer(offer);
+
+    const isCompleted = (offer?.status || "").toLowerCase() === "completed";
+    const deal = isCompleted
+      ? await fetchPart(`/transactions/by-offer/${offer.id}`)
+      : null;
+    setTransactionId(deal?.id || null);
+    setBuyerReviewed(deal?.buyer_reviewed || false);
+  };
+
   useEffect(() => {
     if (typeof window !== "undefined") {
       const params = new URLSearchParams(window.location.search);
@@ -68,117 +150,6 @@ export default function ItemDetailsPage() {
       }
     }
   }, []);
-
-  const fetchListingDetails = async (id, email) => {
-    try {
-      const listingRes = await apiFetch(`/listings/${id}`);
-      if (!listingRes.ok) throw new Error("Failed to fetch listing");
-
-      const listingData = await listingRes.json();
-      setListing(listingData);
-
-      if (listingData.images && listingData.images.length > 0) {
-        setSelectedImage(listingData.images[0]);
-      }
-
-      // Seller details are only shown to people who are logged in
-      if (!email || !listingData.owner_email) return;
-
-      const sellerRes = await apiFetch(
-        `/user/profile/${encodeURIComponent(listingData.owner_email)}`
-      );
-      if (sellerRes.ok) {
-        const sellerData = await sellerRes.json();
-        setSeller(sellerData);
-      }
-
-      // Fetch seller reviews
-      const reviewsRes = await apiFetch(
-        `/reviews/user/${encodeURIComponent(listingData.owner_email)}`
-      );
-
-      if (reviewsRes.ok) {
-        const reviewsData = await reviewsRes.json();
-        const reviewsList = reviewsData.reviews || [];
-        setSellerReviews(reviewsList.slice(0, 3));
-        setSellerReviewsCount(reviewsData.count || 0);
-
-        if (reviewsList.length > 0) {
-          const avg =
-            reviewsList.reduce((sum, r) => sum + (r.rating || 0), 0) /
-            reviewsList.length;
-          setSellerRating(Number(avg.toFixed(1)));
-        } else {
-          setSellerRating(0);
-        }
-      } else {
-        setSellerReviews([]);
-        setSellerReviewsCount(0);
-        setSellerRating(0);
-      }
-
-      if (email) {
-        const watchlistRes = await apiFetch(
-          `/watchlist/${encodeURIComponent(email)}`
-        );
-
-        if (watchlistRes.ok) {
-          const watchlistData = await watchlistRes.json();
-
-          const alreadySaved = watchlistData.some(
-            (item) => (item.id || item._id) === id
-          );
-          setIsSaved(alreadySaved);
-        }
-
-        const offersRes = await apiFetch(
-          `/offers/buyer/${encodeURIComponent(email)}`
-        );
-
-        if (offersRes.ok) {
-          const offersData = await offersRes.json();
-
-          const matchedOffer = offersData.find((offer) => offer.listing_id === id);
-
-          if (matchedOffer) {
-            setMyOffer(matchedOffer);
-
-            if ((matchedOffer.status || "").toLowerCase() === "completed") {
-              try {
-                const txRes = await apiFetch(
-                  `/transactions/by-offer/${matchedOffer.id}`
-                );
-
-                if (txRes.ok) {
-                  const txData = await txRes.json();
-                  setTransactionId(txData.id);
-                  setBuyerReviewed(txData.buyer_reviewed || false);
-                } else {
-                  setTransactionId(null);
-                  setBuyerReviewed(false);
-                }
-              } catch (err) {
-                console.error("Error fetching transaction:", err);
-                setTransactionId(null);
-                setBuyerReviewed(false);
-              }
-            } else {
-              setTransactionId(null);
-              setBuyerReviewed(false);
-            }
-          } else {
-            setMyOffer(null);
-            setTransactionId(null);
-            setBuyerReviewed(false);
-          }
-        }
-      }
-    } catch (error) {
-      console.error("Error fetching item details:", error);
-    } finally {
-      setLoading(false);
-    }
-  };
 
   const handleToggleSave = async () => {
     if (!userEmail) {
@@ -306,75 +277,12 @@ export default function ItemDetailsPage() {
     }
   };
 
-  const handleReportListing = async () => {
+  const handleReport = (target) => {
     if (!userEmail) {
       alert("Please login first");
       return;
     }
-
-    try {
-      const res = await apiFetch(`/reports/`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          target_type: "listing",
-          target_id: listingId,
-          reason: "Suspicious listing",
-          description: "Reported by user from item details page",
-        }),
-      });
-
-      const data = await res.json();
-
-      if (res.ok) {
-        alert("Listing reported successfully");
-      } else {
-        alert(data.detail || "Failed to report listing");
-      }
-    } catch (error) {
-      console.error("Error reporting listing:", error);
-      alert("Error reporting listing");
-    }
-  };
-
-  const handleReportUser = async () => {
-    if (!userEmail) {
-      alert("Please login first");
-      return;
-    }
-
-    if (!listing?.owner_email) {
-      alert("Seller information not available");
-      return;
-    }
-
-    try {
-      const res = await apiFetch(`/reports/`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          target_type: "user",
-          target_user_email: listing.owner_email,
-          reason: "Non-responsive or suspicious user",
-          description: "Reported by user from item details page",
-        }),
-      });
-
-      const data = await res.json();
-
-      if (res.ok) {
-        alert("User reported successfully");
-      } else {
-        alert(data.detail || "Failed to report user");
-      }
-    } catch (error) {
-      console.error("Error reporting user:", error);
-      alert("Error reporting user");
-    }
+    setReportTarget(target);
   };
 
   const handleLeaveReview = () => {
@@ -511,28 +419,36 @@ export default function ItemDetailsPage() {
         <div className="grid lg:grid-cols-2 gap-8">
           <div className="space-y-4">
             <div className="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden">
-              <img
+              <ListingImage
                 src={displayImage}
+                width={1200}
                 alt={listing.title}
-                className="w-full h-[420px] object-cover"
+                className="w-full h-72 sm:h-[420px] object-contain bg-slate-100"
               />
             </div>
 
-            <div className="grid grid-cols-3 gap-3">
-              {images.slice(0, 3).map((img, index) => (
-                <button
-                  key={index}
-                  onClick={() => setSelectedImage(img)}
-                  className="bg-white rounded-2xl border border-slate-200 overflow-hidden"
-                >
-                  <img
-                    src={img}
-                    alt={`Preview ${index + 1}`}
-                    className="w-full h-24 object-cover"
-                  />
-                </button>
-              ))}
-            </div>
+            {images.length > 1 && (
+              <div className="grid grid-cols-5 gap-3">
+                {images.map((img, index) => (
+                  <button
+                    key={img}
+                    onClick={() => setSelectedImage(img)}
+                    aria-label={`Show photo ${index + 1} of ${images.length}`}
+                    aria-pressed={img === displayImage}
+                    className={`bg-white rounded-2xl border-2 overflow-hidden ${
+                      img === displayImage ? "border-blue-600" : "border-slate-200"
+                    }`}
+                  >
+                    <ListingImage
+                      src={img}
+                      width={300}
+                      alt=""
+                      className="w-full h-16 sm:h-24 object-cover"
+                    />
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           <div className="space-y-6">
@@ -747,6 +663,8 @@ export default function ItemDetailsPage() {
               </div>
             )}
 
+            <ShareLinks listing={listing} listingId={listingId} />
+
             {isOwner ? (
               <Link
                 href={`/sell?edit=${listingId}`}
@@ -811,24 +729,37 @@ export default function ItemDetailsPage() {
 
                 <div className="grid sm:grid-cols-2 gap-4 mt-4">
                   <button
-                    onClick={handleReportListing}
+                    onClick={() => handleReport({ target_type: "listing", target_id: listingId })}
                     className="flex items-center justify-center gap-2 bg-red-50 hover:bg-red-100 text-red-600 font-medium py-3 rounded-2xl border border-red-200 transition"
                   >
                     Report Listing
                   </button>
 
                   <button
-                    onClick={handleReportUser}
+                    onClick={() =>
+                      handleReport({ target_type: "user", target_user_email: listing.owner_email })
+                    }
                     className="flex items-center justify-center gap-2 bg-amber-50 hover:bg-amber-100 text-amber-700 font-medium py-3 rounded-2xl border border-amber-200 transition"
                   >
                     Report Seller
                   </button>
                 </div>
+
+                <p className="text-sm text-slate-500 text-center">
+                  Meet on campus and pay only when you have the item.{" "}
+                  <Link href="/safety" className="text-blue-600 hover:underline">
+                    Safety tips
+                  </Link>
+                </p>
               </>
             )}
           </div>
         </div>
       </main>
+
+      {reportTarget && (
+        <ReportModal target={reportTarget} onClose={() => setReportTarget(null)} />
+      )}
 
       {/* Review Modal */}
       {showReviewModal && (
