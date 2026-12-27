@@ -36,6 +36,8 @@ INDEXES = [
     ("conversations", ["listing_id", "buyer_email", "seller_email"], {"unique": True}),
     ("conversations", ["buyer_email"], {}),
     ("conversations", ["seller_email"], {}),
+    ("reports", ["target_type", "target_id", "status"], {}),
+    ("moderation_log", ["-created_at"], {}),
     ("messages", ["conversation_id", "timestamp"], {}),
 ]
 

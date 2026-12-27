@@ -1,5 +1,7 @@
 """Choices shared by selling and filtering. Keep frontend/lib/constants.js the same."""
 
+MAX_PHOTOS = 5
+
 CATEGORIES = [
     "Books",
     "Electronics",
