@@ -173,6 +173,7 @@ def test_frontend_and_backend_lists_match():
 
     assert js_list("CATEGORIES") == constants.CATEGORIES
     assert js_list("PICKUP_POINTS") == constants.PICKUP_POINTS
+    assert f"MAX_PHOTOS = {constants.MAX_PHOTOS};" in text
 
 
 def test_newest_items_come_first_with_dates(api, people, listing_id):
