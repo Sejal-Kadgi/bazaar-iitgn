@@ -64,13 +64,17 @@ def listing_object_id(offer: dict) -> ObjectId | None:
         return None
 
 
+def first_image(listing: dict) -> str:
+    return (listing.get("images") or [""])[0]
+
+
 def with_listing(items: list[dict], viewer_email: str) -> list[dict]:
     """Add what the screens need about each offer's listing."""
     ids = [i for i in map(listing_object_id, items) if i]
     found = {
         str(item["_id"]): item
         for item in listings.find(
-            {"_id": {"$in": ids}}, {"title": 1, "status": 1, "contact": 1}
+            {"_id": {"$in": ids}}, {"title": 1, "status": 1, "contact": 1, "images": {"$slice": 1}}
         )
     } if ids else {}
 
@@ -79,6 +83,7 @@ def with_listing(items: list[dict], viewer_email: str) -> list[dict]:
         offer["id"] = str(offer.pop("_id"))
         offer["listing_title"] = listing.get("title") or offer.get("listing_title") or "Removed item"
         offer["listing_exists"] = bool(listing)
+        offer["listing_image"] = first_image(listing)
         offer["last_by"] = last_actor(offer)
         # The seller's contact note is shared only once a deal is agreed
         if offer["status"] == "accepted" and viewer_email == offer["buyer_email"]:

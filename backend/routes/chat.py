@@ -78,9 +78,12 @@ def with_details(items: list[dict], email: str) -> list[dict]:
     listing_ids = [
         ObjectId(item["listing_id"]) for item in items if ObjectId.is_valid(item["listing_id"])
     ]
-    titles = {
-        str(item["_id"]): item.get("title")
-        for item in listings.find({"_id": {"$in": listing_ids}}, {"title": 1})
+    found = {
+        str(item["_id"]): item
+        for item in listings.find(
+            {"_id": {"$in": listing_ids}},
+            {"title": 1, "price": 1, "status": 1, "images": {"$slice": 1}},
+        )
     }
     others = {
         item["_id"]: item["seller_email" if side_of(item, email) == "buyer" else "buyer_email"]
@@ -101,7 +104,11 @@ def with_details(items: list[dict], email: str) -> list[dict]:
         other = others[item["_id"]]
         item["other_email"] = other
         item["other_name"] = names.get(other) or other.split("@")[0]
-        item["listing_title"] = titles.get(item["listing_id"]) or "Removed item"
+        listing = found.get(item["listing_id"], {})
+        item["listing_title"] = listing.get("title") or "Removed item"
+        item["listing_price"] = listing.get("price")
+        item["listing_status"] = listing.get("status", "available")
+        item["listing_image"] = (listing.get("images") or [""])[0]
         item["my_role"] = side_of(item, email)
         item["unread"] = item.get(f"{item['my_role']}_unread", 0)
         serialize(item)
