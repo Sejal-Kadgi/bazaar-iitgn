@@ -1,14 +1,23 @@
-from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
-
-from auth import current_admin, current_user, parse_id
-from database import reports, listings, users
 from datetime import datetime
+from typing import Literal
+
+from bson import ObjectId
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, ConfigDict, Field
+
+from auth import current_admin, parse_id
+from database import listings, reports, users
+from limits import limited_user
+from moderation import OPEN_REPORTS, REPORTS_TO_HIDE, hide, record, update_report_count
 
 router = APIRouter(prefix="/reports", tags=["Reports"])
 
+ReportStatus = Literal["pending", "reviewed", "resolved", "dismissed"]
+
 
 class ReportCreate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
     target_type: str   # "listing" or "user"
     target_id: str = ""   # listing id if target_type == listing
     target_user_email: str = ""
@@ -17,9 +26,9 @@ class ReportCreate(BaseModel):
 
 
 @router.post("/")
-def create_report(data: ReportCreate, user: dict = Depends(current_user)):
+def create_report(data: ReportCreate, user: dict = Depends(limited_user("reports"))):
     reporter = user["email"]
-    target_user_email = data.target_user_email.strip().lower() if data.target_user_email else ""
+    target_user_email = data.target_user_email.lower()
 
     if data.target_type not in ["listing", "user"]:
         raise HTTPException(status_code=400, detail="target_type must be 'listing' or 'user'")
@@ -36,77 +45,96 @@ def create_report(data: ReportCreate, user: dict = Depends(current_user)):
         raise HTTPException(status_code=400, detail="You cannot report yourself")
 
     # Prevent duplicate reports by same user on same target
-    existing = reports.find_one({
-        "reporter_email": reporter,
-        "target_type": data.target_type,
-        "target_id": data.target_id,
-        "target_user_email": target_user_email
-    })
-
-    if existing:
-        raise HTTPException(status_code=400, detail="You already reported this target")
-
-    report_doc = {
+    same_target = {
         "reporter_email": reporter,
         "target_type": data.target_type,
         "target_id": data.target_id,
         "target_user_email": target_user_email,
-        "reason": data.reason,
-        "description": data.description.strip(),
-        "status": "pending",
-        "created_at": datetime.utcnow()
     }
+    if reports.find_one(same_target):
+        raise HTTPException(status_code=400, detail="You already reported this target")
 
-    result = reports.insert_one(report_doc)
+    result = reports.insert_one(
+        {
+            **same_target,
+            # Kept so the report still makes sense if the item is deleted
+            "target_title": target.get("title", "") if data.target_type == "listing" else "",
+            "target_owner": target_owner,
+            "reason": data.reason,
+            "description": data.description,
+            "status": "pending",
+            "created_at": datetime.utcnow(),
+        }
+    )
 
-    # If listing report, increment report count
-    if data.target_type == "listing":
-        new_count = target.get("report_count", 0) + 1
-        changes = {"report_count": new_count, "is_flagged": True}
-        if new_count >= 3:  # auto-hide after 3 reports
-            changes["is_hidden"] = True
-        listings.update_one({"_id": target["_id"]}, {"$set": changes})
+    if data.target_type == "listing" and update_report_count(target) >= REPORTS_TO_HIDE:
+        hide(target, "several people reported it. An admin will check it.")
 
     return {
         "message": "Report submitted successfully",
-        "report_id": str(result.inserted_id)
+        "report_id": str(result.inserted_id),
     }
 
 
 @router.get("/admin/all")
 def get_all_reports(admin: dict = Depends(current_admin)):
     all_reports = list(reports.find().sort("created_at", -1))
+    ids = [
+        ObjectId(r["target_id"])
+        for r in all_reports
+        if r["target_type"] == "listing" and ObjectId.is_valid(r.get("target_id", ""))
+    ]
+    fields = {"title": 1, "price": 1, "owner_email": 1, "is_hidden": 1}
+    found = {str(i["_id"]): i for i in listings.find({"_id": {"$in": ids}}, fields)}
 
-    formatted = []
-    for r in all_reports:
-        r["_id"] = str(r["_id"])
-        formatted.append(r)
+    for report in all_reports:
+        report["_id"] = str(report["_id"])
+        item = found.get(report.get("target_id"))
+        if report["target_type"] == "listing":
+            report["listing_exists"] = item is not None
+            if item:
+                report["target_title"] = item.get("title", "")
+                report["target_owner"] = item.get("owner_email", "")
+                report["listing_price"] = item.get("price")
+                report["listing_hidden"] = bool(item.get("is_hidden"))
+        else:
+            report["target_owner"] = report["target_user_email"]
+    return {"reports": all_reports}
 
-    return {"reports": formatted}
+
+def set_report_status(report_id: str, status: str, admin: dict):
+    obj_id = parse_id(report_id, "report ID")
+    changes = {"status": status}
+    if status not in OPEN_REPORTS:
+        changes["closed_at"] = datetime.utcnow()
+
+    # Returns the report as it was before, so each change is counted only once
+    before = reports.find_one_and_update({"_id": obj_id}, {"$set": changes})
+    if not before:
+        raise HTTPException(status_code=404, detail="Report not found")
+    if before.get("status") == status:
+        return
+
+    if before["target_type"] == "user":
+        # Confirmed reports lower a person's trust score. Reopening one undoes that.
+        change = (status == "resolved") - (before.get("status") == "resolved")
+        if change:
+            users.update_one(
+                {"email": before["target_user_email"]},
+                {"$inc": {"valid_reports_count": change}},
+            )
+        target = before["target_user_email"]
+    else:
+        listing = listings.find_one({"_id": parse_id(before["target_id"], "listing ID")})
+        if listing:
+            update_report_count(listing)
+        target = (listing or before).get("title") or before.get("target_title") or "Removed item"
+    record(admin, f"report_{status}", target, report_id, before.get("reason", ""))
 
 
 @router.patch("/admin/{report_id}")
 def update_report_status(
-    report_id: str, status: str, admin: dict = Depends(current_admin)
+    report_id: str, status: ReportStatus, admin: dict = Depends(current_admin)
 ):
-    if status not in ["pending", "reviewed", "resolved", "dismissed"]:
-        raise HTTPException(status_code=400, detail="Invalid status")
-
-    obj_id = parse_id(report_id, "report ID")
-    report = reports.find_one({"_id": obj_id})
-    if not report:
-        raise HTTPException(status_code=404, detail="Report not found")
-
-    reports.update_one(
-        {"_id": obj_id},
-        {"$set": {"status": status}}
-    )
-
-    # If report against user is resolved, count as valid report (only once)
-    if status == "resolved" and report.get("status") != "resolved" and report["target_type"] == "user" and report.get("target_user_email"):
-        users.update_one(
-            {"email": report["target_user_email"]},
-            {"$inc": {"valid_reports_count": 1}}
-        )
-
+    set_report_status(report_id, status, admin)
     return {"message": f"Report marked as {status}"}

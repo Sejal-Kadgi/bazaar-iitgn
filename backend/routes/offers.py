@@ -9,6 +9,8 @@ from pymongo.errors import DuplicateKeyError
 
 from auth import current_user, parse_id, require_self
 from database import listings, offers, transactions, users
+from limits import limited_user
+from moderation import VISIBLE, is_out_of_view
 from notify import notify
 
 router = APIRouter(prefix="/offers", tags=["Offers"])
@@ -131,6 +133,18 @@ def close_open_offers(listing_id: str, message: str, except_id: ObjectId | None 
             notify(offer["buyer_email"], message, listing_id, "offer_closed")
 
 
+def end_offers_for_removed_listing(listing_id: str, title: str):
+    """An admin removed the item, so end every open offer and agreed deal on it."""
+    close_open_offers(listing_id, f"'{title}' was removed by an admin")
+    for offer in list(offers.find({"listing_id": listing_id, "status": "accepted"})):
+        if change_offer(offer, "admin", "cancelled", "cancelled", cancel_reason="Item removed by an admin"):
+            for person in (offer["buyer_email"], offer["seller_email"]):
+                notify(
+                    person, f"The deal for '{title}' was cancelled because an admin removed the item",
+                    listing_id, "deal_cancelled",
+                )
+
+
 def respond(message: str, offer: dict, user: dict) -> dict:
     return {"message": message, "offer": with_listing([offer], user["email"])[0]}
 
@@ -140,9 +154,11 @@ def respond(message: str, offer: dict, user: dict) -> dict:
 # Buyer makes first offer
 # -----------------------------
 @router.post("/create")
-def create_offer(payload: CreateOfferSchema, user: dict = Depends(current_user)):
+def create_offer(
+    payload: CreateOfferSchema, user: dict = Depends(limited_user("offers"))
+):
     listing = listings.find_one({"_id": parse_id(payload.listing_id, "listing ID")})
-    if not listing or listing.get("is_hidden"):
+    if not listing or is_out_of_view(listing):
         raise HTTPException(status_code=404, detail="Listing not found")
 
     # Prevent offers on reserved/sold items
@@ -239,7 +255,7 @@ def accept_offer(payload: OfferActionSchema, user: dict = Depends(current_user))
     # Claim the item first. Only one request can succeed, so it is never sold twice.
     listing_id = listing_object_id(offer)
     claimed = listings.find_one_and_update(
-        {"_id": listing_id, "status": {"$nin": ["reserved", "sold"]}},
+        {"_id": listing_id, "status": {"$nin": ["reserved", "sold"]}, **VISIBLE},
         {"$set": {"status": "reserved", "reserved_offer_id": str(offer["_id"])}},
     )
     if not claimed:

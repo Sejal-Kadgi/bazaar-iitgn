@@ -12,6 +12,8 @@ from pymongo.errors import DuplicateKeyError
 from auth import current_user, parse_id, require_self, user_from_token
 from config import ALLOWED_ORIGINS
 from database import conversations, listings, messages, users
+from limits import allow, limited_user
+from moderation import is_out_of_view
 
 router = APIRouter(prefix="/chat", tags=["Chat"])
 logger = logging.getLogger(__name__)
@@ -121,7 +123,7 @@ def find_own_conversation(conversation_id: str, user: dict) -> dict:
 
 @router.post("/conversation")
 def create_or_get_conversation(
-    data: CreateConversationSchema, user: dict = Depends(current_user)
+    data: CreateConversationSchema, user: dict = Depends(limited_user("chats"))
 ):
     listing = listings.find_one({"_id": parse_id(data.listing_id, "listing ID")})
     if not listing:
@@ -137,7 +139,7 @@ def create_or_get_conversation(
     existing = conversations.find_one(details)
     if existing:
         return {"message": "Conversation exists", "conversation": serialize(existing)}
-    if listing.get("is_hidden"):
+    if is_out_of_view(listing):
         raise HTTPException(404, "Listing not found")
 
     conversation = {**details, "created_at": datetime.utcnow()}
@@ -253,6 +255,12 @@ async def websocket_chat(websocket: WebSocket, conversation_id: str):
             if not content or len(content) > MAX_MESSAGE_LENGTH:
                 await websocket.send_json(
                     {"error": f"Messages must be 1 to {MAX_MESSAGE_LENGTH} characters"}
+                )
+                continue
+
+            if not allow("messages", email):
+                await websocket.send_json(
+                    {"error": "You are sending messages too fast. Please wait a minute."}
                 )
                 continue
 

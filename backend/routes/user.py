@@ -1,13 +1,15 @@
+from concurrent.futures import ThreadPoolExecutor
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 from auth import current_user, require_self, role_of
-from config import ALLOWED_EMAIL_DOMAIN
 from routes.auth import has_usable_password
 from database import users, listings, offers, watchlist, notifications
-from datetime import datetime
+from trust import account_age_days, is_verified, trust_label, trust_score
 
 router = APIRouter(prefix="/user", tags=["User"])
+count_pool = ThreadPoolExecutor(max_workers=10)
 
 
 # =========================
@@ -21,83 +23,37 @@ class UpdateProfileSchema(BaseModel):
     hostel: str = Field(max_length=100)
 
 
-def get_trust_label(score: int):
-    if score <= 30:
-        return "New Seller"
-    elif score <= 60:
-        return "Trusted Seller"
-    elif score <= 85:
-        return "Highly Trusted Seller"
-    return "Bazaar Legend"
-
-
 @router.get("/profile/{email}")
 def profile(email: str, viewer: dict = Depends(current_user)):
     email = email.strip().lower()
-    user = users.find_one({"email": email})
+    is_self = viewer["email"] == email
+    user = viewer if is_self else users.find_one({"email": email})
 
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
 
-    # -----------------------------
-    # Basic stats
-    # -----------------------------
-    listings_count = listings.count_documents({"owner_email": email})
-    offers_count = offers.count_documents({"buyer_email": email})
-    watchlist_count = watchlist.count_documents({"user_email": email})
-    alerts_count = notifications.count_documents({"user_email": email})
+    # Count together instead of one by one, because each count waits on the network.
+    counts = {
+        "listings": (listings, {"owner_email": email}),
+        "trades": (offers, {
+            "$or": [{"buyer_email": email}, {"seller_email": email}],
+            "status": "completed",
+        }),
+    }
+    if is_self:
+        counts["offers"] = (offers, {"buyer_email": email})
+        counts["watchlist"] = (watchlist, {"user_email": email})
+        counts["alerts"] = (notifications, {"user_email": email})
 
-    # -----------------------------
-    # Successful trades
-    # Assumes offers collection has:
-    # buyer_email, seller_email, status
-    # successful = accepted or completed
-    # -----------------------------
-    successful_trades = offers.count_documents({
-        "$or": [
-            {"buyer_email": email, "status": {"$in": ["accepted", "completed"]}},
-            {"seller_email": email, "status": {"$in": ["accepted", "completed"]}}
-        ]
-    })
+    pending = {
+        name: count_pool.submit(collection.count_documents, query)
+        for name, (collection, query) in counts.items()
+    }
+    stats = {name: result.result() for name, result in pending.items()}
+    successful_trades = stats.pop("trades")
 
-    # -----------------------------
-    # Account age calculation
-    # -----------------------------
-    created_at = user.get("created_at")
-
-    if created_at:
-        if isinstance(created_at, str):
-            try:
-                created_at = datetime.fromisoformat(created_at)
-            except:
-                created_at = None
-
-    if created_at and isinstance(created_at, datetime):
-        account_age_days = max((datetime.utcnow() - created_at).days, 0)
-    else:
-        # fallback for old users who don't have created_at
-        account_age_days = 0
-
-    # -----------------------------
-    # Verification check
-    # -----------------------------
-    verified = bool(user.get("email_verified")) and email.endswith(ALLOWED_EMAIL_DOMAIN)
-
-    # -----------------------------
-    # Karma Score formula
-    # 4 points per month of account age
-    # 6 points per successful trade
-    # +10 if verified IITGN email
-    # max = 100
-    # -----------------------------
-    karma_score = min(
-        100,
-        ((account_age_days // 30) * 4) +
-        (successful_trades * 6) +
-        (10 if verified else 0)
-    )
-
-    trust_label = get_trust_label(karma_score)
+    karma_score = trust_score(user, successful_trades)
+    verified = is_verified(user)
 
     public_profile = {
         "email": user["email"],
@@ -107,17 +63,17 @@ def profile(email: str, viewer: dict = Depends(current_user)):
         # New Karma object
         "karma": {
             "score": karma_score,
-            "trust_label": trust_label,
-            "account_age_days": account_age_days,
+            "trust_label": trust_label(karma_score),
+            "account_age_days": account_age_days(user),
             "successful_trades": successful_trades
         },
 
         # Keep old field also (optional, for compatibility)
         "karma_score": karma_score,
 
-        "stats": {"listings": listings_count},
+        "stats": stats,
     }
-    if viewer["email"] != email:
+    if not is_self:
         return public_profile
 
     # Private details are only for the person themselves
@@ -127,12 +83,6 @@ def profile(email: str, viewer: dict = Depends(current_user)):
         "phone": user.get("phone", ""),
         "hostel": user.get("hostel", ""),
         "has_password": has_usable_password(user),
-        "stats": {
-            "listings": listings_count,
-            "offers": offers_count,
-            "watchlist": watchlist_count,
-            "alerts": alerts_count,
-        }
     }
 
 
