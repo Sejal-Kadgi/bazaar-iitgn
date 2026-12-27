@@ -38,7 +38,9 @@ def empty_database():
 
 @pytest.fixture
 def api():
-    return TestClient(main.app)
+    # Entering the client runs every request and chat in one event loop, as a real server does
+    with TestClient(main.app) as client:
+        yield client
 
 
 @pytest.fixture
