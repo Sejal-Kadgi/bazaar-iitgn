@@ -23,6 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import auth  # noqa: E402
 import main  # noqa: E402
 from database import db  # noqa: E402
+import limits  # noqa: E402
 from routes import auth as auth_routes  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
@@ -32,11 +33,14 @@ def empty_database():
     for name in db.list_collection_names():
         db[name].delete_many({})
     auth_routes.failed_logins.clear()
+    limits.recent.clear()
 
 
 @pytest.fixture
 def api():
-    return TestClient(main.app)
+    # Entering the client runs every request and chat in one event loop, as a real server does
+    with TestClient(main.app) as client:
+        yield client
 
 
 @pytest.fixture

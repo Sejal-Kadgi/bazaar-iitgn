@@ -42,6 +42,10 @@ ALLOWED_ORIGINS = parse_origins(os.getenv("ALLOWED_ORIGINS", "") or DEFAULT_ALLO
 SESSION_SECRET = require_secret("SESSION_SECRET")
 FIREBASE_PROJECT_ID = require_env("FIREBASE_PROJECT_ID")
 
+# Listing photos may only point to this project's own uploads.
+_cloud = os.getenv("CLOUDINARY_CLOUD_NAME", "").strip()
+IMAGE_URL_PREFIX = f"https://res.cloudinary.com/{_cloud + '/' if _cloud else ''}"
+
 ALLOWED_EMAIL_DOMAIN = "@iitgn.ac.in"
 # Admins may use an address outside the campus domain.
 ADMIN_EMAILS = parse_emails(os.getenv("ADMIN_EMAILS", ""))

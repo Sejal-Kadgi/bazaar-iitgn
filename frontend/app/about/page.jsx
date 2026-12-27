@@ -47,7 +47,7 @@ export default function AboutPage() {
     { name: "Electronics", icon: Laptop },
     { name: "Cycles", icon: Bike },
     { name: "Lab Essentials", icon: FlaskConical },
-    { name: "Hostel Items", icon: Bed },
+    { name: "Hostel Gear", icon: Bed },
   ];
 
   return (

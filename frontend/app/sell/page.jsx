@@ -6,7 +6,6 @@ import { useRouter, useSearchParams } from "next/navigation";
 import {
   ShoppingBag,
   ArrowLeft,
-  Upload,
   IndianRupee,
   Tag,
   MapPin,
@@ -14,7 +13,9 @@ import {
   Package,
   CheckCircle,
 } from "lucide-react";
+import PhotoPicker from "@/components/PhotoPicker";
 import { apiFetch, errorMessage } from "@/lib/api";
+import { CATEGORIES, PICKUP_POINTS } from "@/lib/constants";
 
 function SellPageContent() {
   const router = useRouter();
@@ -32,30 +33,11 @@ function SellPageContent() {
     tags: "",
   });
 
-  const [selectedFile, setSelectedFile] = useState(null);
-  const [selectedFileName, setSelectedFileName] = useState("");
-  const [existingImages, setExistingImages] = useState([]);
+  const [photos, setPhotos] = useState([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isLoadingEditData, setIsLoadingEditData] = useState(false);
 
-  const categories = [
-    "Books",
-    "Electronics",
-    "Cycles",
-    "Hostel Gear",
-    "Furniture",
-    "Clothing",
-    "Sports",
-    "Others",
-  ];
-
   const conditions = ["New", "Like New", "Good", "Used", "Old but Working"];
-
-  useEffect(() => {
-    if (editId) {
-      fetchListingForEdit(editId);
-    }
-  }, [editId]);
 
   const fetchListingForEdit = async (listingId) => {
     try {
@@ -79,11 +61,8 @@ function SellPageContent() {
         tags: Array.isArray(data.tags) ? data.tags.join(", ") : "",
       });
 
-      setExistingImages(Array.isArray(data.images) ? data.images : []);
-      setSelectedFileName(
-        Array.isArray(data.images) && data.images.length > 0
-          ? "Current image attached"
-          : ""
+      setPhotos(
+        (Array.isArray(data.images) ? data.images : []).map((url) => ({ id: url, url }))
       );
     } catch (error) {
       console.error("Error fetching listing for edit:", error);
@@ -93,6 +72,12 @@ function SellPageContent() {
     }
   };
 
+  useEffect(() => {
+    if (editId) {
+      fetchListingForEdit(editId);
+    }
+  }, [editId]);
+
   const handleChange = (e) => {
     setFormData((prev) => ({
       ...prev,
@@ -100,32 +85,27 @@ function SellPageContent() {
     }));
   };
 
-  const handleFileChange = (e) => {
-    const file = e.target.files?.[0];
-    if (file) {
-      setSelectedFile(file);
-      setSelectedFileName(file.name);
-    }
+  const uploadPhoto = async (photo) => {
+    if (photo.url) return photo;
+
+    const body = new FormData();
+    body.append("file", photo.blob, "photo.jpg");
+    const res = await apiFetch(`/listings/upload-image`, { method: "POST", body });
+    const data = await res.json().catch(() => null);
+    if (!res.ok) throw new Error(errorMessage(data, "A photo could not be uploaded"));
+    return { ...photo, url: data.image_url };
   };
 
-  const uploadImageToCloudinary = async () => {
-    if (!selectedFile) return null;
-
-    const uploadFormData = new FormData();
-    uploadFormData.append("file", selectedFile);
-
-    const res = await apiFetch(`/listings/upload-image`, {
-      method: "POST",
-      body: uploadFormData,
-    });
-
-    const data = await res.json();
-
-    if (!res.ok) {
-      throw new Error(data?.detail || "Image upload failed");
-    }
-
-    return data.image_url;
+  // Uploads new photos together. Finished ones are kept, so trying again is quick.
+  const uploadPhotos = async () => {
+    const results = await Promise.allSettled(photos.map(uploadPhoto));
+    const uploaded = results.map((result, i) =>
+      result.status === "fulfilled" ? result.value : photos[i]
+    );
+    setPhotos(uploaded);
+    const failed = results.find((result) => result.status === "rejected");
+    if (failed) throw failed.reason;
+    return uploaded.map((photo) => photo.url);
   };
 
   const handleSubmit = async (e) => {
@@ -142,13 +122,7 @@ function SellPageContent() {
     setIsSubmitting(true);
 
     try {
-      let finalImages = [...existingImages];
-
-      // If new image selected, upload and replace existing image list
-      if (selectedFile) {
-        const uploadedImageUrl = await uploadImageToCloudinary();
-        finalImages = uploadedImageUrl ? [uploadedImageUrl] : [];
-      }
+      const images = await uploadPhotos();
 
       const payload = {
         title: formData.title.trim(),
@@ -158,7 +132,7 @@ function SellPageContent() {
         hostel: formData.hostel.trim(),
         description: formData.description.trim(),
         contact: formData.contact.trim(),
-        images: finalImages,
+        images,
         tags: formData.tags
           .split(",")
           .map((tag) => tag.trim())
@@ -312,6 +286,7 @@ function SellPageContent() {
                       value={formData.title}
                       onChange={handleChange}
                       placeholder="e.g. Engineering Mechanics Book"
+                      maxLength={120}
                       required
                       className="w-full pl-12 pr-4 py-3 rounded-2xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500 text-black"
                     />
@@ -334,7 +309,7 @@ function SellPageContent() {
                         className="w-full pl-12 pr-4 py-3 rounded-2xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500 text-black appearance-none bg-white"
                       >
                         <option value="">Select category</option>
-                        {categories.map((cat) => (
+                        {CATEGORIES.map((cat) => (
                           <option key={cat} value={cat}>
                             {cat}
                           </option>
@@ -355,6 +330,8 @@ function SellPageContent() {
                         value={formData.price}
                         onChange={handleChange}
                         placeholder="Enter price"
+                        min="1"
+                        max="1000000"
                         required
                         className="w-full pl-12 pr-4 py-3 rounded-2xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500 text-black"
                       />
@@ -390,15 +367,21 @@ function SellPageContent() {
                     </label>
                     <div className="relative">
                       <MapPin className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-400" />
-                      <input
-                        type="text"
+                      <select
                         name="hostel"
-                        value={formData.hostel}
+                        aria-label="Hostel or pickup location"
+                        value={PICKUP_POINTS.includes(formData.hostel) ? formData.hostel : ""}
                         onChange={handleChange}
-                        placeholder="e.g. Hostel A"
                         required
-                        className="w-full pl-12 pr-4 py-3 rounded-2xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500 text-black"
-                      />
+                        className="w-full pl-12 pr-4 py-3 rounded-2xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500 text-black appearance-none bg-white"
+                      >
+                        <option value="">Select location</option>
+                        {PICKUP_POINTS.map((point) => (
+                          <option key={point} value={point}>
+                            {point}
+                          </option>
+                        ))}
+                      </select>
                     </div>
                   </div>
                 </div>
@@ -425,17 +408,20 @@ function SellPageContent() {
                 {/* Contact */}
                 <div>
                   <label className="block text-sm font-medium text-slate-700 mb-2">
-                    Contact Preference
+                    Contact for the buyer (optional)
                   </label>
                   <input
                     type="text"
                     name="contact"
                     value={formData.contact}
                     onChange={handleChange}
-                    placeholder="e.g. WhatsApp / Email / Call"
-                    required
+                    placeholder="e.g. WhatsApp number"
+                    maxLength={200}
                     className="w-full px-4 py-3 rounded-2xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500 text-black"
                   />
+                  <p className="text-xs text-slate-500 mt-2">
+                    Shown only to a buyer after you both agree on a deal.
+                  </p>
                 </div>
 
                 {/* Tags */}
@@ -453,27 +439,7 @@ function SellPageContent() {
                   />
                 </div>
 
-                {/* Upload Box */}
-                <div>
-                  <label className="block text-sm font-medium text-slate-700 mb-2">
-                    Upload Item Image
-                  </label>
-                  <label className="border-2 border-dashed border-slate-300 rounded-3xl p-8 flex flex-col items-center justify-center text-center cursor-pointer hover:border-blue-400 hover:bg-blue-50 transition">
-                    <Upload className="w-8 h-8 text-blue-500 mb-3" />
-                    <p className="font-medium text-slate-700">
-                      {selectedFileName ? selectedFileName : "Click to upload image"}
-                    </p>
-                    <p className="text-sm text-slate-500 mt-1">
-                      PNG, JPG or WebP up to 5MB
-                    </p>
-                    <input
-                      type="file"
-                      className="hidden"
-                      accept="image/png, image/jpeg, image/webp"
-                      onChange={handleFileChange}
-                    />
-                  </label>
-                </div>
+                <PhotoPicker photos={photos} onChange={setPhotos} disabled={isSubmitting} />
 
                 {/* Submit Button */}
                 <button

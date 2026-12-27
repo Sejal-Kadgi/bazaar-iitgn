@@ -13,8 +13,10 @@ The idea behind this project is to make it easier for students to find second-ha
 * Browse available products
 * Search items
 * Watchlist for saving interesting listings
-* Chat between buyers and sellers
-* Make and manage offers
+* Live chat between buyers and sellers, with an inbox and unread counts
+* Make, counter, accept, withdraw and cancel offers
+* Alerts for offers, deals and price drops
+* Items show as available, reserved or sold
 * User reputation and reviews
 * Report inappropriate listings
 * Admin dashboard for moderation
@@ -97,6 +99,10 @@ To see a read-only summary of a database, set `MONGO_DB_NAME` to it in `.env` an
 python -m scripts.check_data
 ```
 
+### Categories and pickup locations
+
+Both lists are kept in two files: `backend/constants.py` and `frontend/lib/constants.js`. Change them together. A test fails if they differ.
+
 ### Logging in
 
 * **First time:** continue with Google. This proves that the email address is yours.
@@ -105,7 +111,27 @@ python -m scripts.check_data
 * **Who can join:** `@iitgn.ac.in` addresses, and the addresses in `ADMIN_EMAILS`.
 * **Admins:** the addresses in `ADMIN_EMAILS` (separate them with commas), and anyone an admin promotes. Admin roles saved by older versions are ignored.
 
+### Photos and search
+
+* An item can have up to 5 photos (`MAX_PHOTOS` in both constants files). The browser shrinks each one to 1600 px and removes its location data before uploading.
+* `CLOUDINARY_CLOUD_NAME` must be set, because only photos from that account are accepted.
+* Searching, filtering and sorting run on the backend at `GET /listings/search`, 24 items at a time. Every word must match, in any order, and "MA101" also finds "MA 101".
+
+### Spam limits and trust score
+
+* `backend/limits.py` sets how many items, photos, offers, chats, messages and reports one person may send in a given time.
+* `backend/trust.py` explains and works out the score shown on profiles. Only completed deals count.
+
+### Reports and moderation
+
+* An item with three open reports is hidden until an admin checks it. Dismissed and resolved reports do not count.
+* Admins can hide an item, show it again or delete it. The seller is told, and deleting ends its offers and any agreed deal.
+* Suspending a person blocks their account and hides their items. Restoring them brings the items back.
+* Every admin action is kept in the `moderation_log` collection and shown on the admin page.
+
 ### Deployment settings
+
+Vercel only builds `master` (see `frontend/vercel.json`), because every build on every branch counts towards its daily limit. GitHub runs the tests and a full build on every pull request instead (`.github/workflows/tests.yml`), so merge only when they pass.
 
 | Where | Settings |
 |---|---|
@@ -153,10 +179,9 @@ bazaar-iitgn/
 ## Future Improvements
 
 
-* Image upload using cloud storage
-* Better search with filters and categories
-* Real-time chat using WebSockets
-* Notifications for new offers and messages
+* Several photos for each item
+* Search on the server, with sorting
+* Email notifications
 * Payment integration
 * Mobile responsive improvements
 

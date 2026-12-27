@@ -2,6 +2,7 @@ import { API_BASE } from "@/lib/config";
 
 const TOKEN_KEY = "authToken";
 const SESSION_EVENT = "bazaar-session";
+const SUSPENDED = "This account has been suspended"; // the backend's message
 
 export function getToken() {
   if (typeof window === "undefined") return "";
@@ -44,6 +45,16 @@ export async function apiFetch(path, options = {}) {
   if (response.status === 401 && token && token === getToken()) {
     clearSession();
     window.location.href = "/login";
+  }
+
+  // The account was suspended while signed in, so say why and sign out.
+  if (response.status === 403 && token) {
+    const data = await response.clone().json().catch(() => null);
+    if (data?.detail === SUSPENDED && token === getToken()) {
+      clearSession();
+      alert(`${SUSPENDED}. Please contact an admin if you think this is a mistake.`);
+      window.location.href = "/login";
+    }
   }
   return response;
 }
