@@ -62,18 +62,6 @@ export default function ProfilePage() {
     hostel: "",
   });
 
-  useEffect(() => {
-    const savedEmail = localStorage.getItem("userEmail");
-    const savedRole = localStorage.getItem("userRole");
-
-    if (savedEmail) {
-      setUserEmail(savedEmail);
-      fetchProfileData(savedEmail);
-    }
-
-    if (savedRole) setUserRole(savedRole);
-  }, []);
-
   const fetchProfileData = async (email) => {
     try {
       const res = await apiFetch(`/user/profile/${encodeURIComponent(email)}`);
@@ -108,6 +96,18 @@ export default function ProfilePage() {
       console.error("Error fetching profile data:", error);
     }
   };
+
+  useEffect(() => {
+    const savedEmail = localStorage.getItem("userEmail");
+    const savedRole = localStorage.getItem("userRole");
+
+    if (savedEmail) {
+      setUserEmail(savedEmail);
+      fetchProfileData(savedEmail);
+    }
+
+    if (savedRole) setUserRole(savedRole);
+  }, []);
 
   // NEW: Open modal and prefill current values
   const handleOpenEdit = () => {
