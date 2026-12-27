@@ -28,3 +28,29 @@ export const PICKUP_POINTS = [
 ];
 
 export const PLACEHOLDER_IMAGE = "/placeholder.svg";
+
+export const MAX_PHOTOS = 5;
+
+export const SORT_OPTIONS = [
+  { value: "newest", label: "Newest first" },
+  { value: "oldest", label: "Oldest first" },
+  { value: "price_low", label: "Price: low to high" },
+  { value: "price_high", label: "Price: high to low" },
+];
+
+export const LISTING_REPORT_REASONS = [
+  "Fake or misleading listing",
+  "Item not allowed on campus",
+  "Wrong price or already sold",
+  "Offensive photos or text",
+  "Duplicate or spam",
+  "Something else",
+];
+
+export const USER_REPORT_REASONS = [
+  "Did not turn up for an agreed deal",
+  "Tried to cheat or asked for money in advance",
+  "Rude or threatening messages",
+  "Pretending to be someone else",
+  "Something else",
+];
