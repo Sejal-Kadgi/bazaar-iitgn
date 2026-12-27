@@ -28,3 +28,19 @@ export function clockTime(value) {
       })
     : "";
 }
+
+
+export function timeOfDay(value) {
+  return toDate(value)?.toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" }) || "";
+}
+
+// "Today", "Yesterday" or the date, for headings between chat messages
+export function dayName(value) {
+  const date = toDate(value);
+  if (!date) return "";
+  const yesterday = new Date();
+  yesterday.setDate(yesterday.getDate() - 1);
+  if (date.toDateString() === new Date().toDateString()) return "Today";
+  if (date.toDateString() === yesterday.toDateString()) return "Yesterday";
+  return date.toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short" });
+}
